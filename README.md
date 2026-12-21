@@ -1,348 +1,78 @@
-# 🌌 SkyFOV — Astrophotography FOV & Real Sky Map
+# 🌌 SkyFOV
 
-<p align="center">
-  <strong>Frame deep-sky objects. Calculate your field of view. Plan your next imaging session.</strong>
-  <br />
-  Explore the night sky using real astronomical survey imagery and your own camera equipment.
-  <br /><br />
-  <a href="https://sky-fov.vercel.app/">Live Demo</a> ·
-  <a href="https://github.com/nakibifsan/SkyFOV/issues">Report a Bug</a> ·
-  <a href="https://github.com/nakibifsan/SkyFOV">Source Code</a>
-</p>
+### Astrophotography FOV & Real Sky Map
+
+**Explore the real night sky. Calculate your field of view. Frame your next astrophotography target.**
+
+SkyFOV is a browser-based astrophotography planning tool that combines real astronomical sky surveys with detailed camera and optics profiles. It helps you visualize your imaging setup, frame deep-sky objects, and plan your sessions — all in one place.
+
+\<p align="center">   \<a href="[https://sky-fov.vercel.app/](https://sky-fov.vercel.app/)">\<strong>🚀 Live Demo\</strong>\</a>   \&nbsp; · \&nbsp;   \<a href="[https://github.com/nakibifsan/SkyFOV/issues](https://github.com/nakibifsan/SkyFOV/issues)">Report an Issue\</a> \</p>
 
 ---
-
-## Overview
-
-**SkyFOV** is an interactive astrophotography planning application designed to help photographers visualize camera field of view (FOV), frame deep-sky objects, and plan imaging sessions.
-
-Unlike conventional FOV calculators, SkyFOV overlays your actual camera and optical configuration onto real astronomical sky surveys, allowing you to see exactly what your imaging setup will capture.
-
-It supports DSLRs, mirrorless cameras, dedicated astronomy cameras, smartphones, photographic lenses, and telescopes.
-
-The application runs primarily on the client side, with no backend server or database required.
 
 ## ✨ Features
 
-### 🔭 Real Astronomical Sky Map
+| Feature                 | Description                                                                                                        |
+| :---------------------- | :----------------------------------------------------------------------------------------------------------------- |
+| **Real Sky Map**        | Explore astronomical imagery through Aladin Lite v3, with DSS2, 2MASS, Pan-STARRS, Mellinger, and H-Alpha surveys. |
+| **Interactive FOV**     | Visualize, position, and rotate camera sensor footprints directly over the sky map.                                |
+| **Equipment Database**  | Camera, smartphone, lens, and telescope profiles, with support for custom equipment.                               |
+| **FOV Calculations**    | Calculate field of view, image scale, pixel sampling, and target framing fit.                                      |
+| **Exposure Calculator** | Estimate maximum untracked exposure using the NPF and 500 rules.                                                   |
+| **Night Planner**       | Track target visibility, altitude, azimuth, transit, airmass, and twilight windows.                                |
+| **Moon Information**    | View lunar phase, illumination, and angular separation from your target.                                           |
+| **Deep-Sky Catalog**    | Search Messier, Caldwell, NGC, IC, Sharpless, and Barnard objects.                                                 |
+| **Setup Comparison**    | Compare multiple camera and optics configurations side by side.                                                    |
+| **Red-Light Mode**      | A dark-sky-friendly interface designed for nighttime use.                                                          |
+| **Shareable Framing**   | Save and share imaging configurations through URL parameters.                                                      |
+| **Android Support**     | Build an Android application using Capacitor.                                                                      |
 
-Explore the night sky using real astronomical imagery powered by [Aladin Lite v3](https://aladin.cds.unistra.fr/AladinLite/).
+## 🛠️ Built With
 
-Available sky surveys include:
+**Frontend:** React 18, TypeScript, Vite 6, Tailwind CSS 4
 
-- DSS2 Color
-- 2MASS
-- Pan-STARRS DR1
-- Mellinger All-Sky Optical
-- Finkbeiner H-Alpha
+**Astronomy:** Aladin Lite v3, astronomy-engine
 
-Additional capabilities:
+**UI:** Radix UI, Lucide React
 
-- Interactive sky navigation and zooming.
-- Adjustable camera FOV overlays.
-- Custom Right Ascension (RA) and Declination (Dec).
-- Adjustable Position Angle (PA).
-- Equatorial (J2000) and Galactic coordinate grids.
-- Constellation boundaries and labels.
-
-### 📷 Camera & Equipment Database
-
-Choose from an extensive equipment catalog or create your own profiles.
-
-**Cameras**
-- DSLR and mirrorless cameras.
-- Medium-format cameras.
-- Dedicated cooled astrophotography cameras.
-- Canon, Nikon, Sony, Fujifilm, ZWO ASI, QHY, Player One, and more.
-
-**Smartphones**
-- Individual camera profiles for each lens.
-- Ultrawide, main, and telephoto cameras.
-- Multiple optical zoom configurations.
-- iPhone, Samsung Galaxy, Google Pixel, Xiaomi Ultra, Vivo, OnePlus, and Sony Xperia.
-
-**Optics**
-- Prime and zoom camera lenses.
-- Astronomical telescopes.
-- Focal reducers and field flatteners.
-- Barlow lenses and teleconverters.
-
-### 🛠️ Custom Equipment
-
-Create and save your own equipment profiles.
-
-- Add custom cameras and smartphones.
-- Add custom lenses and telescopes.
-- Searchable equipment selectors.
-- Brand and category filters.
-- Local persistence using browser `localStorage`.
-
-### 🧮 Astrophotography Calculations
-
-Calculate essential imaging parameters automatically.
-
-| Parameter | Description |
-|---|---|
-| Field of View | Horizontal and vertical FOV in degrees and arcminutes |
-| Image Scale | Arcseconds per pixel |
-| Sampling | Under-sampled, well-sampled, and over-sampled indicators |
-| Exposure Limits | NPF Rule and 500 Rule |
-| Framing Fit | Compare target angular size with camera FOV |
-| Effective Focal Length | Accounts for optical accessories and configurations |
-
-Image sampling indicators support seeing conditions between 1.5″ and 3.0″.
-
-### 🌙 Night & Visibility Planner
-
-Plan astrophotography sessions using astronomical calculations powered by [astronomy-engine](https://github.com/cosinekitty/astronomy).
-
-- Target altitude and azimuth curves.
-- Transit time and maximum altitude.
-- Airmass calculations.
-- Civil, Nautical, and Astronomical twilight windows.
-- Moon phase and illumination percentage.
-- Angular separation between the Moon and your selected target.
-
-All ephemeris calculations run directly in the browser.
-
-### 🌌 Deep-Sky Object Catalog
-
-Search and frame deep-sky objects using the built-in catalog.
-
-Includes:
-
-- All 110 Messier objects.
-- 109 Caldwell objects.
-- Major NGC and IC objects.
-- Sharpless (Sh2) catalog.
-- Barnard (B) catalog.
-
-Additional objects can be resolved through the [CDS Sesame](https://cds.unistra.fr/cgi-bin/Sesame) name-resolution service.
-
-### 🎨 Interface & Usability
-
-- Red-light night mode for dark-sky sessions.
-- Responsive desktop and mobile layouts.
-- Collapsible bottom-sheet interface for mobile devices.
-- Side-by-side comparison of 2–3 imaging configurations.
-- Shareable framing configurations through URL parameters.
-- SEO metadata and Open Graph link previews.
-
-Example framing URL:
-
-```text
-?target=M42&cam=zwo-asi2600mc&lens=redcat-51&pa=45
-```
-
----
-
-## 📱 Android Support
-
-SkyFOV also includes an Android application build powered by [Capacitor](https://capacitorjs.com/).
-
-The existing Android project is located in the `android/` directory.
-
-### Build Android APK
-
-On Windows, run:
-
-```bash
-npm install
-npm run android:apk
-```
-
-This command automatically:
-
-1. Builds the React application.
-2. Generates Android application icons.
-3. Synchronizes web assets with the Android project.
-4. Builds the Android debug APK using Gradle.
-
-The APK is generated inside the Android Gradle build output directory.
-
-### Individual Android Commands
-
-| Command | Purpose |
-|---|---|
-| `npm run android:icons` | Generate Android icons |
-| `npm run android:sync` | Synchronize Capacitor assets |
-| `npm run android:apk` | Build the Android debug APK |
-
-**Requirements:** Android Studio, Android SDK, Java/Gradle-compatible environment, and Node.js.
-
----
-
-## 🧰 Technology Stack
-
-| Technology | Purpose |
-|---|---|
-| React 18 | Frontend framework |
-| TypeScript | Application logic and type safety |
-| Vite 6 | Development server and build tool |
-| Tailwind CSS 4 | Styling |
-| Radix UI | Accessible interface components |
-| Lucide React | Icons |
-| Aladin Lite v3 | Astronomical sky visualization |
-| astronomy-engine | Astronomical calculations |
-| Capacitor 7 | Android application support |
-| localStorage | Local configuration persistence |
+**Mobile:** Capacitor 7
 
 ---
 
 ## 🚀 Getting Started
 
-### Prerequisites
-
-- [Node.js](https://nodejs.org/) (LTS recommended)
-- npm
-- A modern web browser
-
-### Installation
-
-Clone the repository:
+Clone the repository and install dependencies:
 
 ```bash
 git clone https://github.com/nakibifsan/SkyFOV.git
-```
-
-Navigate to the project directory:
-
-```bash
 cd SkyFOV
-```
-
-Install dependencies:
-
-```bash
 npm install
 ```
 
-### Development Server
-
-Start the local development server:
+Start the development server:
 
 ```bash
 npm run dev
 ```
 
-Open the local URL provided by Vite in your browser.
-
-### Production Build
-
-Build the application:
+Build for production:
 
 ```bash
 npm run build
-```
-
-The production build will be generated in the `dist/` directory.
-
-Preview the production build:
-
-```bash
-npm run preview
-```
-
-### Run Tests
-
-Execute the project's test suite:
-
-```bash
-npm test
 ```
 
 ---
 
 ## 🌐 Deployment
 
-SkyFOV is a static frontend application and can be deployed to platforms such as:
+SkyFOV is a client-side application with no backend or database requirements. It can be deployed to **Vercel, Cloudflare Pages, or Netlify**.
 
-- [Vercel](https://vercel.com/)
-- [Cloudflare Pages](https://pages.cloudflare.com/)
-- [Netlify](https://www.netlify.com/)
+## ⭐ Support
 
-### Build Configuration
+If you find SkyFOV useful, consider giving the repository a star. Contributions, suggestions, and bug reports are always welcome.
 
-| Setting | Value |
-|---|---|
-| Framework | Vite |
-| Build command | `npm run build` |
-| Output directory | `dist` |
-| Install command | `npm install` |
-
-No backend server or database configuration is required.
-
----
-
-## 📂 Project Structure
-
-```text
-SkyFOV/
-├── android/                 # Capacitor Android project
-├── dist/                    # Production build output
-├── public/                  # Static assets and public data
-├── scripts/                 # Utility and build scripts
-├── src/                     # React application source
-├── capacitor.config.ts      # Capacitor configuration
-├── index.html               # Application entry HTML
-├── package.json             # Dependencies and scripts
-├── package-lock.json        # Dependency lockfile
-├── tsconfig.json            # TypeScript configuration
-├── vite.config.ts           # Vite configuration
-└── vercel.json              # Vercel deployment configuration
-```
-
----
-
-## 🛰️ External Services & Data Sources
-
-SkyFOV uses publicly available astronomical resources and open-source libraries.
-
-| Resource | Purpose |
-|---|---|
-| [Aladin Lite](https://aladin.cds.unistra.fr/AladinLite/) | Interactive sky map |
-| [CDS HiPS](https://aladin.cds.unistra.fr/hips/list) | Astronomical survey imagery |
-| [CDS Sesame](https://cds.unistra.fr/cgi-bin/Sesame) | Deep-sky object name resolution |
-| [astronomy-engine](https://github.com/cosinekitty/astronomy) | Astronomical calculations |
-
-External survey imagery and online object resolution require an internet connection.
-
----
-
-## 🤝 Contributing
-
-Contributions, bug reports, and feature suggestions are welcome!
-
-To contribute:
-
-1. Fork the repository.
-2. Create a feature branch.
-3. Make your changes.
-4. Test your changes locally.
-5. Submit a pull request with a description of your improvements.
-
-When adding equipment profiles, please use accurate specifications and maintain the existing data structure.
-
-For bugs or suggestions, feel free to [open an issue](https://github.com/nakibifsan/SkyFOV/issues).
-
----
-
-## 📜 License
-
-Please refer to the repository's `LICENSE` file for licensing information.
-
----
-
-## ⭐ Support the Project
-
-If you find SkyFOV useful, consider giving the repository a star ⭐.
-
-Contributions, feedback, and suggestions are always appreciated.
-
-**Clear skies and happy imaging!** 🌌
-
-<p align="center">
-  <a href="https://sky-fov.vercel.app/">Explore SkyFOV</a>
-  <br />
-  Built for astrophotographers, by an astrophotographer.
-</p>
+\<p align="center">
+&#x20; \<strong>Built for astrophotographers, by an astrophotographer.\</strong>
+&#x20; \<br />
+&#x20; Clear skies and happy imaging! 🌌
+\</p>
