@@ -1,0 +1,595 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Globe, Loader2, Sparkles } from 'lucide-react';
+import {
+  fetchOnlineCameras,
+  fetchOnlineOptics,
+  fetchOnlinePhones,
+  type OnlinePhoneResult,
+} from '../utils/gearFetcher';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
+import type {
+  CameraCategory,
+  CameraProfile,
+  ColorType,
+  OpticProfile,
+  OpticType,
+  PhoneLensRole,
+  PhoneProfile,
+} from '../types/astro';
+
+export type CustomModalKind = 'camera-or-phone' | 'optic';
+
+interface CustomGearModalProps {
+  open: boolean;
+  kind: CustomModalKind;
+  initialMode?: 'camera' | 'phone';
+  onClose: () => void;
+  onAddCamera: (cam: CameraProfile) => void;
+  onAddPhone: (phone: PhoneProfile) => void;
+  onAddOptic: (optic: OpticProfile) => void;
+}
+
+const SENSOR_PRESETS: Record<string, { w: number; h: number }> = {
+  'Full Frame (36×24mm)': { w: 36, h: 24 },
+  'APS-C (23.5×15.7mm)': { w: 23.5, h: 15.7 },
+  'Micro 4/3 (17.3×13mm)': { w: 17.3, h: 13.0 },
+  '1-inch (13.2×8.8mm)': { w: 13.2, h: 8.8 },
+  '1/1.28" Phone (9.8×7.35mm)': { w: 9.8, h: 7.35 },
+  '1/1.56" Phone (8.2×6.1mm)': { w: 8.2, h: 6.1 },
+  '1/2.55" Phone (5.6×4.2mm)': { w: 5.6, h: 4.2 },
+};
+
+const selectClass =
+  'flex h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-main)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]';
+
+export function CustomGearModal({
+  open,
+  kind,
+  initialMode = 'camera',
+  onClose,
+  onAddCamera,
+  onAddPhone,
+  onAddOptic,
+}: CustomGearModalProps) {
+  const [gearSubType, setGearSubType] = useState<'camera' | 'phone'>(initialMode);
+  const [fetching, setFetching] = useState(false);
+  const [fetchStatus, setFetchStatus] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+  const [fetchedPhoneModules, setFetchedPhoneModules] = useState<OnlinePhoneResult[]>([]);
+
+  const [brand, setBrand] = useState('');
+  const [model, setModel] = useState('');
+  const [category, setCategory] = useState<CameraCategory>('APS-C');
+  const [colorType, setColorType] = useState<ColorType>('OSC');
+  const [sensorW, setSensorW] = useState('23.5');
+  const [sensorH, setSensorH] = useState('15.7');
+  const [resX, setResX] = useState('6000');
+  const [resY, setResY] = useState('4000');
+  const [pixelPitch, setPixelPitch] = useState('3.76');
+
+  const [lensRole, setLensRole] = useState<PhoneLensRole>('Main');
+  const [actualFocal, setActualFocal] = useState('6.8');
+  const [equivFocal, setEquivFocal] = useState('24');
+  const [phoneAperture, setPhoneAperture] = useState('1.8');
+
+  const [opticBrand, setOpticBrand] = useState('');
+  const [opticModel, setOpticModel] = useState('');
+  const [opticType, setOpticType] = useState<OpticType>('Refractor');
+  const [focalLength, setFocalLength] = useState('400');
+  const [maxAperture, setMaxAperture] = useState('5.6');
+
+  useEffect(() => {
+    if (open) {
+      setGearSubType(initialMode);
+      setFetchStatus(null);
+      setFetchedPhoneModules([]);
+    }
+  }, [open, initialMode]);
+
+  const applySensorPreset = (key: string) => {
+    const p = SENSOR_PRESETS[key];
+    if (!p) return;
+    setSensorW(String(p.w));
+    setSensorH(String(p.h));
+  };
+
+  const applyPhoneProfile = (p: PhoneProfile) => {
+    if (p.brand && !brand.trim()) setBrand(p.brand);
+    if (p.model && !model.trim()) setModel(p.model);
+    setLensRole(p.lensRole);
+    setSensorW(String(p.sensorWidthMm));
+    setSensorH(String(p.sensorHeightMm));
+    setResX(String(p.resolutionX));
+    setResY(String(p.resolutionY));
+    setPixelPitch(String(p.pixelPitchUm));
+    setActualFocal(String(p.actualFocalLengthMm));
+    setEquivFocal(String(p.equivFocalLengthMm));
+    setPhoneAperture(String(p.maxAperture));
+  };
+
+  const handleFetchOnlineSpecs = async () => {
+    const query =
+      kind === 'optic'
+        ? `${opticBrand} ${opticModel}`.trim()
+        : `${brand} ${model}`.trim();
+
+    if (!query) {
+      setFetchStatus({ type: 'err', msg: 'Enter a brand or model name first.' });
+      return;
+    }
+
+    setFetching(true);
+    setFetchStatus(null);
+    setFetchedPhoneModules([]);
+
+    try {
+      if (kind === 'optic') {
+        const results = await fetchOnlineOptics(query);
+        if (results.length === 0) {
+          setFetchStatus({ type: 'err', msg: `No online specs found for "${query}".` });
+        } else {
+          const best = results[0].profile;
+          if (!opticBrand.trim()) setOpticBrand(best.brand);
+          if (!opticModel.trim()) setOpticModel(best.model);
+          setOpticType(best.type);
+          setFocalLength(String(best.focalLengthMm));
+          setMaxAperture(String(best.maxAperture));
+          setFetchStatus({ type: 'ok', msg: `Auto-filled from "${results[0].sourceTitle}"` });
+        }
+      } else if (gearSubType === 'phone') {
+        const results = await fetchOnlinePhones(query);
+        if (results.length === 0) {
+          setFetchStatus({ type: 'err', msg: `No online phone specs found for "${query}".` });
+        } else {
+          setFetchedPhoneModules(results);
+          applyPhoneProfile(results[0].profile);
+          setFetchStatus({
+            type: 'ok',
+            msg: `Auto-filled from "${results[0].sourceTitle}" (${results.length} lens module${results.length > 1 ? 's' : ''} found)`,
+          });
+        }
+      } else {
+        const results = await fetchOnlineCameras(query);
+        if (results.length === 0) {
+          setFetchStatus({ type: 'err', msg: `No online camera specs found for "${query}".` });
+        } else {
+          const best = results[0].profile;
+          if (!brand.trim()) setBrand(best.brand);
+          if (!model.trim()) setModel(best.model);
+          setCategory(best.category);
+          setColorType(best.colorType);
+          setSensorW(String(best.sensorWidthMm));
+          setSensorH(String(best.sensorHeightMm));
+          setResX(String(best.resolutionX));
+          setResY(String(best.resolutionY));
+          setPixelPitch(String(best.pixelPitchUm));
+          setFetchStatus({ type: 'ok', msg: `Auto-filled from "${results[0].sourceTitle}"` });
+        }
+      }
+    } catch (err) {
+      setFetchStatus({
+        type: 'err',
+        msg: err instanceof Error ? err.message : 'Failed to fetch online specs',
+      });
+    } finally {
+      setFetching(false);
+    }
+  };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const uid = `custom-${Date.now().toString(36)}`;
+
+    if (kind === 'optic') {
+      const fl = Number.parseFloat(focalLength) || 200;
+      const ap = Number.parseFloat(maxAperture) || 4.0;
+      onAddOptic({
+        id: uid,
+        brand: opticBrand.trim() || 'Custom',
+        model: opticModel.trim() || `${fl}mm f/${ap}`,
+        type: opticType,
+        focalLengthMm: fl,
+        maxAperture: ap,
+        isCustom: true,
+      });
+      onClose();
+      return;
+    }
+
+    const w = Number.parseFloat(sensorW) || 23.5;
+    const h = Number.parseFloat(sensorH) || 15.7;
+    const rx = Number.parseInt(resX, 10) || 6000;
+    const ry = Number.parseInt(resY, 10) || 4000;
+    const pitch = Number.parseFloat(pixelPitch) || Number(((w * 1000) / rx).toFixed(2));
+
+    if (gearSubType === 'phone') {
+      onAddPhone({
+        id: uid,
+        brand: brand.trim() || 'Custom',
+        model: model.trim() || 'Custom Phone',
+        lensRole,
+        sensorWidthMm: w,
+        sensorHeightMm: h,
+        actualFocalLengthMm: Number.parseFloat(actualFocal) || 6.8,
+        equivFocalLengthMm: Number.parseFloat(equivFocal) || 24,
+        maxAperture: Number.parseFloat(phoneAperture) || 1.8,
+        resolutionX: rx,
+        resolutionY: ry,
+        pixelPitchUm: pitch,
+        isCustom: true,
+      });
+    } else {
+      onAddCamera({
+        id: uid,
+        brand: brand.trim() || 'Custom',
+        model: model.trim() || 'Custom Camera',
+        category,
+        sensorWidthMm: w,
+        sensorHeightMm: h,
+        resolutionX: rx,
+        resolutionY: ry,
+        pixelPitchUm: pitch,
+        colorType,
+        isCustom: true,
+      });
+    }
+    onClose();
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
+      <DialogContent className="max-h-[88vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>
+            {kind === 'optic'
+              ? 'Add Custom Lens / Telescope'
+              : 'Add Custom Camera / Phone'}
+          </DialogTitle>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="space-y-3">
+          {kind === 'camera-or-phone' ? (
+            <>
+              <Tabs
+                value={gearSubType}
+                onValueChange={(v) => {
+                  setGearSubType(v as 'camera' | 'phone');
+                  setFetchStatus(null);
+                  setFetchedPhoneModules([]);
+                }}
+              >
+                <TabsList className="grid w-full grid-cols-2">
+                  <TabsTrigger value="camera">Camera / Astro Cam</TabsTrigger>
+                  <TabsTrigger value="phone">Smartphone</TabsTrigger>
+                </TabsList>
+              </Tabs>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>Brand</span>
+                  <Input
+                    placeholder={gearSubType === 'phone' ? 'Apple / Samsung' : 'Canon / Sony / ZWO'}
+                    value={brand}
+                    onChange={(e) => setBrand(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>Model</span>
+                  <Input
+                    placeholder={gearSubType === 'phone' ? 'Galaxy S25 Ultra' : 'EOS R1 / Alpha a7C'}
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                    required
+                  />
+                </label>
+              </div>
+
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                onClick={handleFetchOnlineSpecs}
+                disabled={fetching}
+              >
+                {fetching ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Globe className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {fetching
+                    ? 'Fetching specs online…'
+                    : `Auto-Fetch ${gearSubType === 'phone' ? 'Phone' : 'Camera'} Specs Online`}
+                </span>
+              </Button>
+
+              {fetchStatus && (
+                <div
+                  className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] ${
+                    fetchStatus.type === 'ok'
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-red-500/15 text-red-400'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span>{fetchStatus.msg}</span>
+                </div>
+              )}
+
+              {fetchedPhoneModules.length > 1 && (
+                <div className="flex flex-wrap gap-1">
+                  {fetchedPhoneModules.map((m) => (
+                    <Button
+                      key={m.profile.id}
+                      type="button"
+                      size="xs"
+                      variant={
+                        lensRole === m.profile.lensRole &&
+                        equivFocal === String(m.profile.equivFocalLengthMm)
+                          ? 'default'
+                          : 'outline'
+                      }
+                      className="rounded-full"
+                      onClick={() => applyPhoneProfile(m.profile)}
+                    >
+                      {m.profile.lensRole} ({m.profile.equivFocalLengthMm}mm)
+                    </Button>
+                  ))}
+                </div>
+              )}
+
+              <label className="block space-y-1 text-[11px] text-[var(--text-muted)]">
+                <span>Quick Sensor Format Preset</span>
+                <select
+                  className={selectClass}
+                  onChange={(e) => applySensorPreset(e.target.value)}
+                  defaultValue=""
+                >
+                  <option value="" disabled>
+                    Select a sensor preset (optional)…
+                  </option>
+                  {Object.keys(SENSOR_PRESETS).map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>Sensor W (mm)</span>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={sensorW}
+                    onChange={(e) => setSensorW(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>Sensor H (mm)</span>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={sensorH}
+                    onChange={(e) => setSensorH(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>Pixel Pitch (µm)</span>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={pixelPitch}
+                    onChange={(e) => setPixelPitch(e.target.value)}
+                    required
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>Resolution X (px)</span>
+                  <Input
+                    type="number"
+                    value={resX}
+                    onChange={(e) => setResX(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>Resolution Y (px)</span>
+                  <Input
+                    type="number"
+                    value={resY}
+                    onChange={(e) => setResY(e.target.value)}
+                    required
+                  />
+                </label>
+              </div>
+
+              {gearSubType === 'camera' ? (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                    <span>Category</span>
+                    <select
+                      className={selectClass}
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value as CameraCategory)}
+                    >
+                      <option value="Dedicated Astro">Dedicated Astro</option>
+                      <option value="Full Frame">Full Frame</option>
+                      <option value="APS-C">APS-C</option>
+                      <option value="Micro 4/3">Micro 4/3</option>
+                      <option value="Medium Format">Medium Format</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                    <span>Sensor Type</span>
+                    <select
+                      className={selectClass}
+                      value={colorType}
+                      onChange={(e) => setColorType(e.target.value as ColorType)}
+                    >
+                      <option value="OSC">OSC (Color)</option>
+                      <option value="Mono">Mono</option>
+                    </select>
+                  </label>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                    <span>Lens Role</span>
+                    <select
+                      className={selectClass}
+                      value={lensRole}
+                      onChange={(e) => setLensRole(e.target.value as PhoneLensRole)}
+                    >
+                      <option value="Main">Main (1x)</option>
+                      <option value="Ultrawide">Ultrawide (0.5x)</option>
+                      <option value="Telephoto 3x">Telephoto 3x</option>
+                      <option value="Periscope 5x">Periscope 5x</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                    <span>Actual Focal (mm)</span>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={actualFocal}
+                      onChange={(e) => setActualFocal(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                    <span>35mm Equiv (mm)</span>
+                    <Input
+                      type="number"
+                      step="1"
+                      value={equivFocal}
+                      onChange={(e) => setEquivFocal(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                    <span>Max Aperture (f/)</span>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={phoneAperture}
+                      onChange={(e) => setPhoneAperture(e.target.value)}
+                      required
+                    />
+                  </label>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>Brand</span>
+                  <Input
+                    placeholder="William Optics / Sigma"
+                    value={opticBrand}
+                    onChange={(e) => setOpticBrand(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>Model</span>
+                  <Input
+                    placeholder="GT81 / 85mm f/1.4"
+                    value={opticModel}
+                    onChange={(e) => setOpticModel(e.target.value)}
+                    required
+                  />
+                </label>
+              </div>
+
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                onClick={handleFetchOnlineSpecs}
+                disabled={fetching}
+              >
+                {fetching ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Globe className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {fetching ? 'Fetching specs online…' : 'Auto-Fetch Lens / Scope Specs Online'}
+                </span>
+              </Button>
+
+              {fetchStatus && (
+                <div
+                  className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] ${
+                    fetchStatus.type === 'ok'
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-red-500/15 text-red-400'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span>{fetchStatus.msg}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>Type</span>
+                  <select
+                    className={selectClass}
+                    value={opticType}
+                    onChange={(e) => setOpticType(e.target.value as OpticType)}
+                  >
+                    <option value="Astrograph">Astrograph</option>
+                    <option value="Refractor">Refractor</option>
+                    <option value="Reflector / Newt">Reflector / Newt</option>
+                    <option value="SCT / Mak">SCT / Mak</option>
+                    <option value="Prime Lens">Prime Lens</option>
+                    <option value="Zoom Lens">Zoom Lens</option>
+                  </select>
+                </label>
+                <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>Focal Length (mm)</span>
+                  <Input
+                    type="number"
+                    step="1"
+                    value={focalLength}
+                    onChange={(e) => setFocalLength(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>Aperture (f-stop)</span>
+                  <Input
+                    type="number"
+                    step="0.1"
+                    value={maxAperture}
+                    onChange={(e) => setMaxAperture(e.target.value)}
+                    required
+                  />
+                </label>
+              </div>
+            </>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit">Save to My Gear</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
