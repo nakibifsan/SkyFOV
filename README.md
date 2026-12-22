@@ -6,7 +6,7 @@
 
 SkyFOV is a browser-based astrophotography planning tool that combines real astronomical sky surveys with detailed camera and optics profiles. It helps you visualize your imaging setup, frame deep-sky objects, and plan your sessions — all in one place.
 
-**[🚀 Live Demo](https://sky-fov.vercel.app/)** · **[Report an Issue](https://github.com/nakibifsan/SkyFOV/issues)**
+**[🚀 Live Demo](https://skyfov.space/)** · **[Report an Issue](https://github.com/nakibifsan/SkyFOV/issues)**
 
 ---
 
