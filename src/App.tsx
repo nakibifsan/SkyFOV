@@ -1,21 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  GitCompare,
-  Moon,
-  Search,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
-import { SkyMap } from './components/SkyMap';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import { GitCompare, Search } from 'lucide-react';
+import { SPRINGS, VARIANTS } from './motion/tokens';
+import { SkyMap, type SkyMapHandle } from './components/SkyMap';
 import { NightPlanner } from './components/NightPlanner';
 import { SetupPanel } from './components/SetupPanel';
+import { BottomSheet, type SheetDetent } from './components/BottomSheet';
+import { PaRulerDial } from './components/PaRulerDial';
 import { GearSearchModal, type SearchModalKind } from './components/GearSearchModal';
 import { CustomGearModal, type CustomModalKind } from './components/CustomGearModal';
 import { Button } from './components/ui/button';
 import { PRESET_LOCATIONS } from './constants/surveys';
-import { computeAstroStats, formatDec, formatRa } from './utils/astroMath';
+import { computeAstroStats, formatAngle } from './utils/astroMath';
 import { isTargetVisibleFromLocation } from './utils/ephemeris';
 import { parseUrlState } from './utils/urlState';
+import { useGyroTargeting } from './hooks/useGyroTargeting';
 import type {
   CameraProfile,
   ObserverLocation,
@@ -29,19 +28,17 @@ const STORAGE_CUSTOM_CAMERAS = 'skyfov_custom_cameras_v1';
 const STORAGE_CUSTOM_PHONES = 'skyfov_custom_phones_v1';
 const STORAGE_CUSTOM_OPTICS = 'skyfov_custom_optics_v1';
 
-const DEFAULT_TARGET: SkyTarget = {
-  id: 'M42',
-  name: 'M42',
-  commonName: 'Orion Nebula',
-  catalog: 'Messier',
-  type: 'Emission Nebula',
-  raDeg: 83.8221,
-  decDeg: -5.3911,
-  sizeArcminW: 85,
-  sizeArcminH: 60,
-  magnitude: 4.0,
-  constellation: 'Ori',
-  bestSeason: 'Winter',
+const INITIAL_SKY_CENTER = { raDeg: 83.8221, decDeg: -5.3911 };
+
+const INITIAL_TARGET: SkyTarget = {
+  id: 'unselected',
+  name: 'No target selected',
+  catalog: 'NGC',
+  type: 'Deep-Sky Object',
+  raDeg: INITIAL_SKY_CENTER.raDeg,
+  decDeg: INITIAL_SKY_CENTER.decDeg,
+  sizeArcminW: 0,
+  sizeArcminH: 0,
 };
 
 const DEFAULT_SETUP_1: SetupConfig = {
@@ -83,11 +80,12 @@ function readLocalJson<T>(key: string): T[] {
 
 export default function App() {
   const urlInit = useMemo(() => parseUrlState(), []);
+  const skyMapRef = useRef<SkyMapHandle | null>(null);
 
   const [baseCameras, setBaseCameras] = useState<CameraProfile[]>([]);
   const [basePhones, setBasePhones] = useState<PhoneProfile[]>([]);
   const [baseOptics, setBaseOptics] = useState<OpticProfile[]>([]);
-  const [targets, setTargets] = useState<SkyTarget[]>([DEFAULT_TARGET]);
+  const [targets, setTargets] = useState<SkyTarget[]>([]);
 
   const [customCameras, setCustomCameras] = useState<CameraProfile[]>(() =>
     readLocalJson<CameraProfile>(STORAGE_CUSTOM_CAMERAS)
@@ -103,12 +101,15 @@ export default function App() {
   const phones = useMemo(() => [...customPhones, ...basePhones], [customPhones, basePhones]);
   const optics = useMemo(() => [...customOptics, ...baseOptics], [customOptics, baseOptics]);
 
-  const [target, setTarget] = useState<SkyTarget>(DEFAULT_TARGET);
+  const [target, setTarget] = useState<SkyTarget>(INITIAL_TARGET);
+  const [hasSelectedTarget, setHasSelectedTarget] = useState<boolean>(
+    Boolean(urlInit.targetId)
+  );
   const [framingRaDeg, setFramingRaDeg] = useState<number>(
-    urlInit.raDeg ?? DEFAULT_TARGET.raDeg
+    urlInit.raDeg ?? INITIAL_SKY_CENTER.raDeg
   );
   const [framingDecDeg, setFramingDecDeg] = useState<number>(
-    urlInit.decDeg ?? DEFAULT_TARGET.decDeg
+    urlInit.decDeg ?? INITIAL_SKY_CENTER.decDeg
   );
   const [surveyId, setSurveyId] = useState<string>(urlInit.surveyId ?? 'dss2');
 
@@ -125,7 +126,6 @@ export default function App() {
   });
 
   const [nightRed, setNightRed] = useState<boolean>(Boolean(urlInit.nightRed));
-  // Default to Dhaka, Bangladesh (index 7 in PRESET_LOCATIONS)
   const [location, setLocation] = useState<ObserverLocation>(PRESET_LOCATIONS[7]);
   const [dateStr, setDateStr] = useState<string>(() => {
     const d = new Date();
@@ -133,6 +133,14 @@ export default function App() {
       d.getDate()
     ).padStart(2, '0')}`;
   });
+
+  // Open Gears panel by default on desktop; keep 'peek' on mobile for max sky space
+  const [sheetDetent, setSheetDetent] = useState<SheetDetent>(() =>
+    typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches
+      ? 'half'
+      : 'peek'
+  );
+  const [sheetTab, setSheetTab] = useState<'gear' | 'visibility'>('gear');
 
   const [searchModal, setSearchModal] = useState<{
     kind: SearchModalKind;
@@ -144,7 +152,25 @@ export default function App() {
     initialMode?: 'camera' | 'phone';
   } | null>(null);
 
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  // Live Gyroscope Point-to-Sky targeting
+  const handleGyroSkyUpdate = useCallback((raDeg: number, decDeg: number, rollDeg?: number) => {
+    skyMapRef.current?.gotoRaDec(raDeg, decDeg);
+    if (typeof rollDeg === 'number' && Number.isFinite(rollDeg)) {
+      setSetup1((prev) => ({ ...prev, paDeg: Math.round(rollDeg) }));
+    }
+  }, []);
+
+  const {
+    gyro,
+    toggleGyro,
+    toggleFreeze,
+    toggleSyncPa,
+    syncToTarget,
+    resetCalibration,
+  } = useGyroTargeting({
+    location,
+    onUpdateSky: handleGyroSkyUpdate,
+  });
 
   // Load JSON databases
   useEffect(() => {
@@ -174,6 +200,7 @@ export default function App() {
             );
             if (found) {
               setTarget(found);
+              setHasSelectedTarget(true);
               if (urlInit.raDeg === undefined || urlInit.decDeg === undefined) {
                 setFramingRaDeg(found.raDeg);
                 setFramingDecDeg(found.decDeg);
@@ -187,27 +214,27 @@ export default function App() {
       });
   }, [urlInit.targetId, urlInit.raDeg, urlInit.decDeg]);
 
-  // Apply Night Red theme
+  // Apply Night Red theme + status bar color
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', nightRed ? 'night-red' : 'dark');
+    document.documentElement.setAttribute('data-theme', nightRed ? 'night-red' : 'light');
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', nightRed ? '#050000' : '#F5F5F7');
+    }
   }, [nightRed]);
 
-  // Filter catalog targets that are actually visible from the user's location
   const visibleTargets = useMemo(
     () => targets.filter((t) => isTargetVisibleFromLocation(t, location)),
     [targets, location]
   );
 
+  const selectedCamera1 = cameras.find((c) => c.id === setup1.cameraId);
+  const selectedPhone1 = phones.find((p) => p.id === setup1.phoneId);
+  const selectedOptic1 = optics.find((o) => o.id === setup1.opticId);
+
   const stats1 = useMemo(
-    () =>
-      computeAstroStats(
-        setup1,
-        cameras.find((c) => c.id === setup1.cameraId),
-        phones.find((p) => p.id === setup1.phoneId),
-        optics.find((o) => o.id === setup1.opticId),
-        target
-      ),
-    [setup1, cameras, phones, optics, target]
+    () => computeAstroStats(setup1, selectedCamera1, selectedPhone1, selectedOptic1, target),
+    [setup1, selectedCamera1, selectedPhone1, selectedOptic1, target]
   );
 
   const stats2 = useMemo(
@@ -222,8 +249,20 @@ export default function App() {
     [setup2, cameras, phones, optics, target]
   );
 
+  const activeSetupLabel = useMemo(() => {
+    if (setup1.mode === 'phone') {
+      return selectedPhone1
+        ? `${selectedPhone1.model} · ${selectedPhone1.lensRole}`
+        : 'Smartphone';
+    }
+    const camShort = selectedCamera1?.model ?? 'Camera';
+    const optShort = selectedOptic1?.model ?? 'Optic';
+    return `${camShort} + ${optShort}`;
+  }, [setup1.mode, selectedCamera1, selectedPhone1, selectedOptic1]);
+
   const handleSelectTarget = (next: SkyTarget) => {
     setTarget(next);
+    setHasSelectedTarget(true);
     setFramingRaDeg(next.raDeg);
     setFramingDecDeg(next.decDeg);
     if (next.catalog === 'Sesame') {
@@ -271,206 +310,210 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-full w-full flex-col bg-[var(--bg-root)] text-[var(--text-main)]">
-      {/* Top Header (Deep Navy-Blue, clean 2-row layout on mobile, 1-row on desktop) */}
-      <header className="z-30 flex shrink-0 flex-col gap-2 border-b border-slate-800 bg-[var(--bg-header)] px-3 py-2 text-[var(--text-header)] md:h-13 md:flex-row md:items-center md:justify-between md:gap-3 md:px-4 md:py-0">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <img
-              src="/favicon.svg"
-              alt="SkyFOV"
-              className="h-6 w-6 shrink-0 rounded-md"
-            />
-            <strong className="text-sm tracking-tight">SkyFOV</strong>
-          </div>
+    <MotionConfig reducedMotion="user" transition={SPRINGS.expressive}>
+    <div className="relative h-[100dvh] w-full overflow-hidden bg-[#020306] text-[var(--text-main)]">
+      {/* Full-Bleed Real Sky Map Canvas */}
+      <SkyMap
+        ref={skyMapRef}
+        framingRaDeg={framingRaDeg}
+        framingDecDeg={framingDecDeg}
+        target={target}
+        location={location}
+        surveyId={surveyId}
+        onSurveyChange={setSurveyId}
+        setup1={setup1}
+        stats1={stats1}
+        compareEnabled={compareEnabled}
+        setup2={setup2}
+        stats2={stats2}
+        nightRed={nightRed}
+        onToggleNightRed={() => setNightRed((v) => !v)}
+        onUpdateFramingCenter={(ra, dec) => {
+          setFramingRaDeg(ra);
+          setFramingDecDeg(dec);
+        }}
+        onResetFramingToTarget={() => {
+          setFramingRaDeg(target.raDeg);
+          setFramingDecDeg(target.decDeg);
+        }}
+        visibleTargets={visibleTargets}
+        gyro={gyro}
+        onToggleGyro={toggleGyro}
+        onToggleFreeze={toggleFreeze}
+        onToggleSyncPa={toggleSyncPa}
+        onSyncCompass={() => syncToTarget(target.raDeg, target.decDeg)}
+        onResetCalibration={resetCalibration}
+      />
 
-          {/* Mobile-only right controls */}
-          <div className="flex items-center gap-1.5 md:hidden">
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              className="h-7 border border-slate-700 bg-slate-900/70 px-2.5 text-slate-100 hover:bg-slate-800"
-              onClick={() => setMobileSidebarOpen((v) => !v)}
-              aria-label="Toggle Gear Sidebar"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Gear</span>
-            </Button>
-
-            <Button
-              type="button"
-              size="xs"
-              variant={nightRed ? 'destructive' : 'ghost'}
-              className={
-                nightRed
-                  ? 'h-7 px-2.5'
-                  : 'h-7 border border-slate-700 bg-slate-900/70 px-2.5 text-slate-100 hover:bg-slate-800'
-              }
-              onClick={() => setNightRed((v) => !v)}
-              title="Toggle Red-Light Night Mode for field use"
-            >
-              <Moon className="h-3.5 w-3.5" />
-              <span>Night</span>
-            </Button>
-          </div>
-        </div>
-
+      {/* Top Floating Target Search Island (aligned with Gears panel on desktop) */}
+      <header
+        className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center px-3 md:px-4"
+        style={{
+          paddingTop: 'max(12px, env(safe-area-inset-top))',
+          paddingLeft: 'max(12px, env(safe-area-inset-left))',
+          paddingRight: 'max(12px, env(safe-area-inset-right))',
+        }}
+      >
         <button
           type="button"
           onClick={() => setSearchModal({ kind: 'target', slot: 1 })}
-          className="flex w-full items-center gap-2 rounded-lg border border-slate-700/90 bg-slate-900/90 px-3 py-1.5 text-left text-slate-100 transition-colors hover:border-sky-400 cursor-pointer overflow-hidden md:max-w-xl md:flex-1"
+          className="glass-island pointer-events-auto flex h-11 w-full items-center gap-2 rounded-full px-4 text-left transition-all hover:brightness-[0.98] cursor-pointer md:w-[396px]"
         >
-          <Search className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-          <span className="truncate text-xs font-semibold">
-            {target.name}
-            {target.commonName ? ` — ${target.commonName}` : ''}
-          </span>
-          <span className="ml-auto whitespace-nowrap font-mono text-[10.5px] text-slate-400">
-            <span className="sm:hidden">{target.sizeArcminW}&apos;×{target.sizeArcminH}&apos;</span>
-            <span className="hidden sm:inline">
-              {target.sizeArcminW}&apos;×{target.sizeArcminH}&apos; • {formatRa(target.raDeg)}{' '}
-              {formatDec(target.decDeg)}
+          <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.8} />
+          {hasSelectedTarget ? (
+            <>
+              <span className="truncate text-[12.5px] font-semibold text-[var(--text-main)]">
+                {target.name}
+                {target.commonName ? (
+                  <span className="font-normal text-[var(--text-muted)]">
+                    {' '}
+                    — {target.commonName}
+                  </span>
+                ) : null}
+              </span>
+              <span className="ml-auto shrink-0 font-mono-tabular text-[10.5px] text-[var(--text-muted)]">
+                {target.sizeArcminW}&apos;×{target.sizeArcminH}&apos;
+              </span>
+            </>
+          ) : (
+            <span className="truncate text-[12.5px] text-[var(--text-muted)]">
+              Search targets (Messier, NGC, IC…)
             </span>
-          </span>
+          )}
         </button>
-
-        {/* Desktop-only right controls */}
-        <div className="hidden items-center gap-2 md:flex">
-          <Button
-            type="button"
-            size="sm"
-            variant={nightRed ? 'destructive' : 'ghost'}
-            className={nightRed ? '' : 'text-slate-200 border border-slate-700 hover:bg-slate-800'}
-            onClick={() => setNightRed((v) => !v)}
-            title="Toggle Red-Light Night Mode for field use"
-          >
-            <Moon className="h-3.5 w-3.5" />
-            <span>Night Red</span>
-          </Button>
-        </div>
       </header>
 
-      {/* Main Workspace */}
-      <div className="relative flex min-h-0 flex-1">
-        {/* Smooth Gaussian-blur backdrop behind mobile Gears drawer */}
-        <div
-          className={`fixed inset-0 z-40 bg-black/45 backdrop-blur-md transition-opacity duration-300 ease-out md:hidden ${
-            mobileSidebarOpen
-              ? 'pointer-events-auto opacity-100'
-              : 'pointer-events-none opacity-0'
-          }`}
-          onClick={() => setMobileSidebarOpen(false)}
-          aria-hidden={!mobileSidebarOpen}
-        />
-        {/* Left Sidebar */}
-        <aside
-          className={`z-50 flex w-[340px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-panel)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:w-[min(340px,88vw)] max-md:shadow-2xl ${
-            mobileSidebarOpen ? 'max-md:translate-x-0' : 'max-md:-translate-x-full'
-          }`}
-        >
-          <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-2.5 md:hidden">
-            <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-              Gear &amp; Optics
-            </span>
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              className="h-7 w-7"
-              onClick={() => setMobileSidebarOpen(false)}
-              aria-label="Close Gear Sidebar"
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
-          <div className="flex-1 space-y-3 overflow-y-auto p-3">
-            <SetupPanel
-              label="Primary Setup"
-              accentColor="primary"
-              setup={setup1}
-              onChange={setSetup1}
-              cameras={cameras}
-              phones={phones}
-              optics={optics}
-              stats={stats1}
-              onOpenSearch={(kind) => setSearchModal({ kind, slot: 1 })}
-              onOpenCustom={(kind) =>
-                setCustomModal({ kind, slot: 1, initialMode: setup1.mode })
-              }
+      {/* iOS-Style Bottom Sheet (Peek -> Half -> Full) */}
+      <BottomSheet
+        detent={sheetDetent}
+        onDetentChange={setSheetDetent}
+        peekContent={
+          <div className="space-y-2">
+            {/* Compact Active Setup + Live FOV */}
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="min-w-0 truncate text-[13px] font-semibold tracking-tight text-[var(--text-main)]">
+                {activeSetupLabel}
+              </div>
+              <div className="shrink-0 font-mono-tabular text-[12px] font-semibold text-[var(--accent)]">
+                {formatAngle(stats1.mosaicFovWDeg)} × {formatAngle(stats1.mosaicFovHDeg)}
+              </div>
+            </div>
+
+            {/* Tactile Horizontal PA° Ruler Dial */}
+            <PaRulerDial
+              value={setup1.paDeg}
+              onChange={(paDeg) => setSetup1((s) => ({ ...s, paDeg }))}
             />
+          </div>
+        }
+      >
+        {/* Sheet Section Switcher (Gear & Optics | Visibility) with layoutId pill glide */}
+        <div className="mb-3 flex items-center gap-1 rounded-full border-[0.5px] border-[var(--border)] bg-[var(--bg-input)] p-0.5">
+          {(['gear', 'visibility'] as const).map((tab) => {
+            const active = sheetTab === tab;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setSheetTab(tab)}
+                className={`relative flex-1 rounded-full py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'text-[var(--text-main)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                {active && (
+                  <motion.div
+                    layoutId="sheet-tab-pill"
+                    transition={SPRINGS.pillGlide}
+                    className="absolute inset-0 rounded-full bg-[var(--bg-panel)] shadow-sm"
+                  />
+                )}
+                <span className="relative z-10">
+                  {tab === 'gear' ? 'Gear & Optics' : "Tonight's Visibility"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-            <Button
-              type="button"
-              variant={compareEnabled ? 'secondary' : 'outline'}
-              className="w-full border-dashed"
-              onClick={() => setCompareEnabled((v) => !v)}
+        <AnimatePresence mode="wait" initial={false}>
+          {sheetTab === 'gear' ? (
+            <motion.div
+              key="tab-gear"
+              initial={VARIANTS.tabBlurSwap.initial}
+              animate={VARIANTS.tabBlurSwap.animate}
+              exit={VARIANTS.tabBlurSwap.exit}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-4"
             >
-              <GitCompare className="h-3.5 w-3.5" />
-              <span>
-                {compareEnabled ? 'Hide Comparison Setup #2' : '+ Compare Setup #2'}
-              </span>
-            </Button>
-
-            {compareEnabled && (
               <SetupPanel
-                label="Setup #2 (Compare)"
-                accentColor="secondary"
-                setup={setup2}
-                onChange={setSetup2}
+                label="Primary Setup"
+                accentColor="primary"
+                targetSelected={hasSelectedTarget}
+                setup={setup1}
+                onChange={setSetup1}
                 cameras={cameras}
                 phones={phones}
                 optics={optics}
-                stats={stats2}
-                onOpenSearch={(kind) => setSearchModal({ kind, slot: 2 })}
+                stats={stats1}
+                onOpenSearch={(kind) => setSearchModal({ kind, slot: 1 })}
                 onOpenCustom={(kind) =>
-                  setCustomModal({ kind, slot: 2, initialMode: setup2.mode })
+                  setCustomModal({ kind, slot: 1, initialMode: setup1.mode })
                 }
               />
-            )}
-          </div>
-        </aside>
 
-        {/* Sky Viewport + Bottom Night Planner */}
-        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="relative min-h-0 flex-1">
-            <SkyMap
-              framingRaDeg={framingRaDeg}
-              framingDecDeg={framingDecDeg}
-              target={target}
-              location={location}
-              surveyId={surveyId}
-              onSurveyChange={setSurveyId}
-              setup1={setup1}
-              stats1={stats1}
-              compareEnabled={compareEnabled}
-              setup2={setup2}
-              stats2={stats2}
-              nightRed={nightRed}
-              onUpdateFramingCenter={(ra, dec) => {
-                setFramingRaDeg(ra);
-                setFramingDecDeg(dec);
-              }}
-              onResetFramingToTarget={() => {
-                setFramingRaDeg(target.raDeg);
-                setFramingDecDeg(target.decDeg);
-              }}
-              onPaChange={(paDeg) =>
-                setSetup1((s) => ({ ...s, paDeg }))
-              }
-              visibleTargets={visibleTargets}
-            />
-          </div>
+              <Button
+                type="button"
+                variant={compareEnabled ? 'secondary' : 'outline'}
+                className="w-full"
+                onClick={() => setCompareEnabled((v) => !v)}
+              >
+                <GitCompare className="h-3.5 w-3.5" strokeWidth={1.6} />
+                <span>
+                  {compareEnabled ? 'Hide Comparison Setup #2' : 'Compare Setup #2'}
+                </span>
+              </Button>
 
-          <NightPlanner
-            target={target}
-            location={location}
-            onLocationChange={setLocation}
-            dateStr={dateStr}
-            onDateStrChange={setDateStr}
-          />
-        </main>
-      </div>
+              {compareEnabled && (
+                <div className="border-t border-[var(--border)] pt-3">
+                  <SetupPanel
+                    label="Setup #2 (Compare)"
+                    accentColor="secondary"
+                    targetSelected={hasSelectedTarget}
+                    setup={setup2}
+                    onChange={setSetup2}
+                    cameras={cameras}
+                    phones={phones}
+                    optics={optics}
+                    stats={stats2}
+                    onOpenSearch={(kind) => setSearchModal({ kind, slot: 2 })}
+                    onOpenCustom={(kind) =>
+                      setCustomModal({ kind, slot: 2, initialMode: setup2.mode })
+                    }
+                  />
+                </div>
+              )}
+            </motion.div>
+          ) : (
+            <motion.div
+              key="tab-visibility"
+              initial={VARIANTS.tabBlurSwap.initial}
+              animate={VARIANTS.tabBlurSwap.animate}
+              exit={VARIANTS.tabBlurSwap.exit}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <NightPlanner
+                target={target}
+                location={location}
+                onLocationChange={setLocation}
+                dateStr={dateStr}
+                onDateStrChange={setDateStr}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </BottomSheet>
 
       {/* Search Dialog */}
       <GearSearchModal
@@ -484,7 +527,9 @@ export default function App() {
         location={location}
         selectedId={
           searchModal?.kind === 'target'
-            ? target.id
+            ? hasSelectedTarget
+              ? target.id
+              : ''
             : searchModal?.slot === 2
               ? searchModal.kind === 'camera'
                 ? setup2.cameraId
@@ -562,5 +607,6 @@ export default function App() {
         onAddOptic={handleAddCustomOptic}
       />
     </div>
+    </MotionConfig>
   );
 }

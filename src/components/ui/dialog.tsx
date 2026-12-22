@@ -1,7 +1,9 @@
 import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { motion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { SPRINGS, VARIANTS } from '../../motion/tokens';
 
 const Dialog = DialogPrimitive.Root;
 const DialogTrigger = DialogPrimitive.Trigger;
@@ -12,14 +14,15 @@ const DialogOverlay = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Overlay>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
 >(({ className, ...props }, ref) => (
-  <DialogPrimitive.Overlay
-    ref={ref}
-    className={cn(
-      'fixed inset-0 z-50 bg-black/75 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out',
-      className
-    )}
-    {...props}
-  />
+  <DialogPrimitive.Overlay ref={ref} asChild {...props}>
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.22 }}
+      className={cn('fixed inset-0 z-50 bg-black/50 backdrop-blur-[18px]', className)}
+    />
+  </DialogPrimitive.Overlay>
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
@@ -29,19 +32,23 @@ const DialogContent = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
-    <DialogPrimitive.Content
-      ref={ref}
-      className={cn(
-        'fixed left-[50%] top-[50%] z-50 grid w-[calc(100%-2rem)] max-w-xl translate-x-[-50%] translate-y-[-50%] gap-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-4 text-[var(--text-main)] shadow-2xl duration-200 max-h-[85vh] overflow-hidden',
-        className
-      )}
-      {...props}
-    >
-      {children}
-      <DialogPrimitive.Close className="absolute right-3.5 top-3.5 rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-card)] hover:text-[var(--text-main)] focus:outline-none cursor-pointer">
-        <X className="h-4 w-4" />
-        <span className="sr-only">Close</span>
-      </DialogPrimitive.Close>
+    <DialogPrimitive.Content ref={ref} asChild {...props}>
+      <motion.div
+        initial={VARIANTS.dofModal.initial}
+        animate={VARIANTS.dofModal.animate}
+        exit={VARIANTS.dofModal.exit}
+        transition={SPRINGS.expressive}
+        className={cn(
+          'glass-island astro-scroll fixed left-[50%] top-[50%] z-50 grid w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 gap-3 rounded-[24px] p-4 text-[var(--text-main)] shadow-2xl max-h-[85dvh] overflow-y-auto overscroll-contain',
+          className
+        )}
+      >
+        {children}
+        <DialogPrimitive.Close className="absolute right-3.5 top-3.5 flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-input)] hover:text-[var(--text-main)] focus:outline-none cursor-pointer">
+          <X className="h-4 w-4" strokeWidth={1.7} />
+          <span className="sr-only">Close</span>
+        </DialogPrimitive.Close>
+      </motion.div>
     </DialogPrimitive.Content>
   </DialogPortal>
 ));

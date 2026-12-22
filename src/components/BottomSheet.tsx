@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { motion, useDragControls } from 'motion/react';
+import { motion, useDragControls } from 'framer-motion';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { SPRINGS } from '../motion/tokens';
 

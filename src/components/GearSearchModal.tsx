@@ -281,7 +281,7 @@ export function GearSearchModal({
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto space-y-1.5 pr-1 max-h-[52vh]">
+        <div className="astro-scroll flex-1 overflow-y-auto space-y-1.5 pr-1 max-h-[52vh]">
           {kind === 'camera' &&
             filteredCameras.map((c) => (
               <button

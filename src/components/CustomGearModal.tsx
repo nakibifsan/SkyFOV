@@ -240,7 +240,7 @@ export function CustomGearModal({
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
-      <DialogContent className="max-h-[88vh] overflow-y-auto">
+      <DialogContent className="astro-scroll max-h-[88dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {kind === 'optic'

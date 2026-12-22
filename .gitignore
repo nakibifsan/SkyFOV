@@ -1,7 +1,59 @@
-node_modules
-dist
-.vercel
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-ssr/
+*.local
+*.tsbuildinfo
+
+# Environment & secrets
 .env
 .env.*
+!.env.example
+
+# Hosting & deployment
+.vercel/
+.wrangler/
+
+# Logs
 *.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Test files & coverage
+tests/
+__tests__/
+coverage/
+*.test.ts
+*.test.tsx
+*.spec.ts
+*.spec.tsx
+
+# Local Android tooling & builds
+platform-tools/
+*.apk
+*.aab
+*.keystore
+*.jks
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+android/.idea/
+
+# Nested duplicate folder if present
+skyfov/
+
+# Editor & OS files
 .DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
