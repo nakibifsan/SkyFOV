@@ -1,9 +1,11 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import A, { type AladinInstance, type GraphicOverlay } from 'aladin-lite';
 import { SPRINGS } from '../motion/tokens';
 import {
   Check,
+  Clock,
   Compass,
   Crosshair,
   Eye,
@@ -45,12 +47,39 @@ interface SkyMapProps {
   onUpdateFramingCenter: (raDeg: number, decDeg: number) => void;
   onResetFramingToTarget: () => void;
   visibleTargets: SkyTarget[];
+  observationTime: Date;
+  isLiveTime: boolean;
+  onObservationTimeChange: (next: Date) => void;
+  onResetToLiveTime: () => void;
   gyro: GyroState;
   onToggleGyro: () => void;
   onToggleFreeze: () => void;
+  onPauseGyro: () => void;
   onToggleSyncPa: () => void;
   onSyncCompass: () => void;
   onResetCalibration: () => void;
+}
+
+function formatDateTimeLocalInput(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${d}T${hh}:${mm}`;
+}
+
+function formatTimePillLabel(date: Date, isLive: boolean): string {
+  const hhmm = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (isLive) return `LIVE · ${hhmm}`;
+  const dayMonth = date.toLocaleDateString([], { day: '2-digit', month: 'short' });
+  return `${dayMonth} · ${hhmm}`;
+}
+
+function gyroSourceLabel(source: GyroState['source']): string {
+  if (source === 'absolute') return 'ABS';
+  if (source === 'webkit-compass') return 'CMP';
+  return 'REL';
 }
 
 function azimuthToCardinal(az: number): string {
@@ -77,9 +106,14 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
     onUpdateFramingCenter,
     onResetFramingToTarget,
     visibleTargets,
+    observationTime,
+    isLiveTime,
+    onObservationTimeChange,
+    onResetToLiveTime,
     gyro,
     onToggleGyro,
     onToggleFreeze,
+    onPauseGyro,
     onToggleSyncPa,
     onSyncCompass,
     onResetCalibration,
@@ -92,6 +126,9 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
   const fovOverlay2Ref = useRef<GraphicOverlay | null>(null);
   const targetOverlayRef = useRef<GraphicOverlay | null>(null);
   const zoomAnimRef = useRef<number | null>(null);
+  const timeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const timePopoverRef = useRef<HTMLDivElement | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const [isReady, setIsReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -102,6 +139,11 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
   const [viewCenter, setViewCenter] = useState<[number, number]>([framingRaDeg, framingDecDeg]);
   const [viewFovDeg, setViewFovDeg] = useState<number>(Math.max(stats1.mosaicFovWDeg * 1.8, 3));
   const [copiedCoords, setCopiedCoords] = useState(false);
+  const [timePopoverOpen, setTimePopoverOpen] = useState(false);
+  const [timePopoverPos, setTimePopoverPos] = useState<{ top: number; left: number }>({
+    top: 120,
+    left: 16,
+  });
 
   useImperativeHandle(ref, () => ({
     gotoRaDec(raDeg: number, decDeg: number) {
@@ -288,14 +330,19 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
   useEffect(() => {
     if (!isReady || !aladinRef.current) return;
     try {
-      const [curFov] = aladinRef.current.getFov();
-      if (Number.isFinite(curFov) && stats1.mosaicFovWDeg > curFov * 0.85) {
-        aladinRef.current.setFov(Math.min(175, stats1.mosaicFovWDeg * 1.55));
+      const [curFovW, curFovH] = aladinRef.current.getFov();
+      const aspect =
+        Number.isFinite(curFovW) && Number.isFinite(curFovH) && curFovH > 0
+          ? curFovW / curFovH
+          : 1;
+      const requiredFovW = Math.max(stats1.mosaicFovWDeg, stats1.mosaicFovHDeg * aspect);
+      if (Number.isFinite(curFovW) && requiredFovW > curFovW * 0.85) {
+        aladinRef.current.setFov(Math.min(175, requiredFovW * 1.35));
       }
     } catch {
       // ignore transient read
     }
-  }, [isReady, stats1.mosaicFovWDeg]);
+  }, [isReady, stats1.mosaicFovWDeg, stats1.mosaicFovHDeg]);
 
   // Draw FOV Overlays (Optic Red primary + clean white dashed compare)
   useEffect(() => {
@@ -357,7 +404,7 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
     nightRed,
   ]);
 
-  // Draw ONLY visible Deep-Sky Target Markers
+  // Draw visible Deep-Sky Target Markers (dim targets currently below the horizon)
   useEffect(() => {
     if (!isReady || !targetOverlayRef.current) return;
     const ov = targetOverlayRef.current;
@@ -367,23 +414,66 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
       return;
     }
     ov.show();
-    const markerColor = nightRed ? 'rgba(255, 70, 70, 0.35)' : 'rgba(255, 255, 255, 0.32)';
+    const aboveColor = nightRed ? 'rgba(255, 70, 70, 0.45)' : 'rgba(255, 255, 255, 0.42)';
+    const belowColor = nightRed ? 'rgba(255, 70, 70, 0.14)' : 'rgba(255, 255, 255, 0.12)';
     const activeColor = nightRed ? '#ff2d2d' : '#E53935';
     for (const t of visibleTargets) {
+      const horiz = getHorizCoords(t.raDeg, t.decDeg, location, observationTime);
+      const isAbove = horiz.altitudeDeg > 0;
       const radiusDeg = Math.max(0.05, Math.min(2.5, t.sizeArcminW / 120));
       ov.add(
         A.circle(t.raDeg, t.decDeg, radiusDeg, {
-          color: t.id === target.id ? activeColor : markerColor,
-          lineWidth: t.id === target.id ? 1.8 : 0.9,
+          color: t.id === target.id ? activeColor : isAbove ? aboveColor : belowColor,
+          lineWidth: t.id === target.id ? 1.8 : isAbove ? 1.0 : 0.7,
         })
       );
     }
-  }, [isReady, showCatalogMarkers, visibleTargets, target.id, nightRed]);
+  }, [isReady, showCatalogMarkers, visibleTargets, target.id, nightRed, location, observationTime]);
 
   const viewHoriz = useMemo(
-    () => getHorizCoords(viewCenter[0], viewCenter[1], location, new Date()),
-    [viewCenter, location]
+    () => getHorizCoords(viewCenter[0], viewCenter[1], location, observationTime),
+    [viewCenter, location, observationTime]
   );
+
+  // Close Time popover on outside click or Escape
+  useEffect(() => {
+    if (!timePopoverOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const node = e.target as Node;
+      if (timePopoverRef.current?.contains(node)) return;
+      if (timeBtnRef.current?.contains(node)) return;
+      setTimePopoverOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTimePopoverOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [timePopoverOpen]);
+
+  const handleToggleTimePopover = () => {
+    if (!timePopoverOpen && timeBtnRef.current) {
+      const rect = timeBtnRef.current.getBoundingClientRect();
+      const popoverW = 264;
+      const left = Math.max(12, Math.min(window.innerWidth - popoverW - 12, rect.left));
+      setTimePopoverPos({ top: rect.bottom + 8, left });
+    }
+    setTimePopoverOpen((v) => !v);
+  };
+
+  const shiftObservationHours = (hours: number) => {
+    onObservationTimeChange(new Date(observationTime.getTime() + hours * 3600_000));
+  };
+
+  const setTonight21 = () => {
+    const next = new Date(observationTime);
+    next.setHours(21, 0, 0, 0);
+    onObservationTimeChange(next);
+  };
 
   const handleCenterOnTarget = () => {
     if (!aladinRef.current) return;
@@ -453,7 +543,30 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#020306]">
       {/* Full-Bleed Real Sky Canvas */}
-      <div ref={containerRef} className="absolute inset-0 h-full w-full" />
+      <div
+        ref={containerRef}
+        className="absolute inset-0 h-full w-full"
+        onPointerDown={(e) => {
+          dragStartRef.current = { x: e.clientX, y: e.clientY };
+        }}
+        onPointerMove={(e) => {
+          if (!dragStartRef.current || !gyro.active || gyro.frozen) return;
+          const dist = Math.hypot(
+            e.clientX - dragStartRef.current.x,
+            e.clientY - dragStartRef.current.y
+          );
+          if (dist > 8) {
+            onPauseGyro();
+            dragStartRef.current = null;
+          }
+        }}
+        onPointerUp={() => {
+          dragStartRef.current = null;
+        }}
+        onPointerCancel={() => {
+          dragStartRef.current = null;
+        }}
+      />
 
       {!isReady && !loadError && (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#020306] text-white/80">
@@ -579,12 +692,106 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
         </div>
       </div>
 
+      {/* Floating Date & Time Pill (Global Observation Time) */}
+      <div
+        className="pointer-events-none absolute z-20 left-[max(12px,env(safe-area-inset-left))] top-[calc(max(12px,env(safe-area-inset-top))+98px)] md:left-[420px] md:top-[max(12px,env(safe-area-inset-top))]"
+      >
+        <button
+          ref={timeBtnRef}
+          type="button"
+          onClick={handleToggleTimePopover}
+          title="Change observation date & time"
+          aria-label="Change observation date and time"
+          className="glass-pill pointer-events-auto flex h-8 md:h-11 items-center gap-1.5 rounded-full px-3 md:px-3.5 font-mono-tabular text-[10.5px] md:text-[11px] font-semibold text-[var(--text-main)] transition-transform active:scale-95 cursor-pointer"
+        >
+          {isLiveTime ? (
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
+          ) : (
+            <Clock className="h-3 w-3 shrink-0 text-[var(--accent)]" strokeWidth={1.9} />
+          )}
+          <span className="whitespace-nowrap">
+            {formatTimePillLabel(observationTime, isLiveTime)}
+          </span>
+        </button>
+      </div>
+
+      {/* Portaled Global Date & Time Popover */}
+      {timePopoverOpen &&
+        createPortal(
+          <div
+            ref={timePopoverRef}
+            className="glass-popover fixed z-[110] w-[264px] rounded-2xl p-3 text-[var(--text-main)]"
+            style={{ top: timePopoverPos.top, left: timePopoverPos.left }}
+          >
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Observation Time
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 font-mono-tabular text-[9.5px] font-semibold ${
+                  isLiveTime
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'bg-[var(--bg-input)] text-[var(--text-muted)]'
+                }`}
+              >
+                {isLiveTime ? 'LIVE' : 'CUSTOM'}
+              </span>
+            </div>
+
+            <input
+              type="datetime-local"
+              aria-label="Observation Date and Time"
+              value={formatDateTimeLocalInput(observationTime)}
+              onChange={(e) => {
+                if (!e.target.value) return;
+                const parsed = new Date(e.target.value);
+                if (!Number.isNaN(parsed.getTime())) {
+                  onObservationTimeChange(parsed);
+                }
+              }}
+              className="mb-2.5 h-9 w-full rounded-xl border-[0.5px] border-[var(--border)] bg-[var(--bg-input)] px-2.5 font-mono-tabular text-[11.5px] text-[var(--text-main)] focus:outline-none"
+            />
+
+            <div className="grid grid-cols-4 gap-1.5">
+              <button
+                type="button"
+                onClick={() => shiftObservationHours(-1)}
+                className="h-8 rounded-lg border-[0.5px] border-[var(--border)] bg-[var(--bg-input)] font-mono-tabular text-[10.5px] font-semibold text-[var(--text-main)] hover:brightness-95 cursor-pointer"
+              >
+                -1h
+              </button>
+              <button
+                type="button"
+                onClick={() => shiftObservationHours(1)}
+                className="h-8 rounded-lg border-[0.5px] border-[var(--border)] bg-[var(--bg-input)] font-mono-tabular text-[10.5px] font-semibold text-[var(--text-main)] hover:brightness-95 cursor-pointer"
+              >
+                +1h
+              </button>
+              <button
+                type="button"
+                onClick={setTonight21}
+                className="h-8 rounded-lg border-[0.5px] border-[var(--border)] bg-[var(--bg-input)] font-mono-tabular text-[10.5px] font-semibold text-[var(--text-main)] hover:brightness-95 cursor-pointer"
+              >
+                21:00
+              </button>
+              <button
+                type="button"
+                onClick={onResetToLiveTime}
+                className="h-8 rounded-lg bg-[var(--accent)] font-mono-tabular text-[10.5px] font-semibold text-white hover:brightness-105 cursor-pointer"
+              >
+                Now
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
+
       {/* Live Gyroscope Status Banner (only when active or error) */}
       {(gyro.active || gyro.permissionError) && (
         <div
           className="pointer-events-none absolute left-3 z-20 flex flex-col items-start gap-1.5 md:left-auto md:right-[72px]"
           style={{
-            top: 'calc(max(12px, env(safe-area-inset-top)) + 108px)',
+            top: 'calc(max(12px, env(safe-area-inset-top)) + 136px)',
           }}
         >
           {gyro.permissionError ? (
@@ -593,27 +800,44 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
             </div>
           ) : (
             <div className="glass-pill pointer-events-auto flex flex-wrap items-center gap-2 rounded-full px-3 py-1.5">
-              <span className="relative flex h-2 w-2">
-                <span
-                  className={`absolute inline-flex h-full w-full rounded-full bg-[var(--accent)] ${
-                    gyro.frozen ? '' : 'animate-ping opacity-75'
-                  }`}
-                />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--accent)]" />
-              </span>
-              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-main)]">
-                {gyro.frozen ? 'Locked' : gyro.hasSignal ? 'Live Gyro' : 'Waiting Sensor'}
+              <button
+                type="button"
+                onClick={gyro.frozen ? onToggleFreeze : undefined}
+                title={gyro.frozen ? 'Tap to resume live gyro tracking' : undefined}
+                className={`flex items-center gap-1.5 ${gyro.frozen ? 'cursor-pointer' : 'cursor-default'}`}
+              >
+                <span className="relative flex h-2 w-2">
+                  <span
+                    className={`absolute inline-flex h-full w-full rounded-full bg-[var(--accent)] ${
+                      gyro.frozen ? '' : 'animate-ping opacity-75'
+                    }`}
+                  />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--accent)]" />
+                </span>
+                <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-main)]">
+                  {gyro.frozen ? 'Paused · Tap' : gyro.hasSignal ? 'Live Gyro' : 'Waiting Sensor'}
+                </span>
+              </button>
+              <span
+                className={`rounded-full px-1.5 py-0.5 font-mono-tabular text-[9px] font-semibold uppercase ${
+                  gyro.source === 'relative'
+                    ? 'bg-[var(--bg-input)] text-[var(--accent)]'
+                    : 'bg-[var(--bg-input)] text-[var(--text-muted)]'
+                }`}
+                title={`Sensor source: ${gyro.source}`}
+              >
+                {gyroSourceLabel(gyro.source)}
               </span>
               <span className="font-mono-tabular text-[10.5px] text-[var(--text-muted)]">
                 Alt {gyro.altitudeDeg.toFixed(0)}° Az {gyro.azimuthDeg.toFixed(0)}°
               </span>
-              {hasCalibrationOffset && (
+              {(hasCalibrationOffset || gyro.source === 'relative') && (
                 <button
                   type="button"
                   onClick={onResetCalibration}
                   className="text-[10px] font-medium text-[var(--accent)] underline-offset-2 hover:underline cursor-pointer"
                 >
-                  Reset Cal
+                  {hasCalibrationOffset ? 'Reset Cal' : 'Re-anchor'}
                 </button>
               )}
             </div>

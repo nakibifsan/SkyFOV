@@ -59,7 +59,7 @@ export function DropdownSelect({
           position="popper"
           sideOffset={6}
           align="start"
-          className="select-content-animated glass-island z-[100] max-h-[260px] w-[var(--radix-select-trigger-width)] min-w-[220px] overflow-hidden rounded-2xl p-1"
+          className="select-content-animated glass-popover z-[100] max-h-[260px] w-[var(--radix-select-trigger-width)] min-w-[220px] overflow-hidden rounded-2xl p-1"
         >
           <SelectPrimitive.Viewport className="astro-scroll p-0.5 max-h-[252px] overflow-y-auto">
             {options.map((opt) => (

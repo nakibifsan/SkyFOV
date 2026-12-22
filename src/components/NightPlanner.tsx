@@ -9,8 +9,7 @@ interface NightPlannerProps {
   target: SkyTarget;
   location: ObserverLocation;
   onLocationChange: (loc: ObserverLocation) => void;
-  dateStr: string;
-  onDateStrChange: (d: string) => void;
+  observationTime: Date;
 }
 
 function formatTimeShort(d: Date | null): string {
@@ -22,21 +21,13 @@ export function NightPlanner({
   target,
   location,
   onLocationChange,
-  dateStr,
-  onDateStrChange,
+  observationTime,
 }: NightPlannerProps) {
   const [gpsLoading, setGpsLoading] = useState(false);
 
-  const selectedDate = useMemo(() => {
-    const [y, m, d] = dateStr.split('-').map(Number);
-    const now = new Date();
-    if (!y || !m || !d) return now;
-    return new Date(y, m - 1, d, now.getHours(), now.getMinutes(), 0);
-  }, [dateStr]);
-
   const ephemeris = useMemo(
-    () => computeNightEphemeris(target, location, selectedDate),
-    [target, location, selectedDate]
+    () => computeNightEphemeris(target, location, observationTime),
+    [target, location, observationTime]
   );
 
   const handleUseGps = () => {
@@ -126,7 +117,7 @@ export function NightPlanner({
 
   return (
     <div className="space-y-3 py-0.5">
-      {/* Location + GPS + Date Bar */}
+      {/* Location + GPS Bar */}
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <DropdownSelect
@@ -144,18 +135,11 @@ export function NightPlanner({
           onClick={handleUseGps}
           disabled={gpsLoading}
           title="Use GPS Coordinates"
-          className="flex h-9 shrink-0 items-center gap-1 rounded-xl bg-[var(--text-main)] px-2.5 text-[10.5px] font-semibold text-[var(--bg-root)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          className="flex h-9 shrink-0 items-center gap-1 rounded-xl bg-[var(--text-main)] px-3 text-[10.5px] font-semibold text-[var(--bg-root)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
         >
           <LocateFixed className="h-3.5 w-3.5" strokeWidth={1.7} />
           <span>{gpsLoading ? '…' : 'GPS'}</span>
         </button>
-        <input
-          type="date"
-          aria-label="Observation Date"
-          className="h-9 shrink-0 rounded-xl border-[0.5px] border-[var(--border)] bg-[var(--bg-input)] px-2 font-mono-tabular text-[11px] text-[var(--text-main)] focus:outline-none"
-          value={dateStr}
-          onChange={(e) => onDateStrChange(e.target.value)}
-        />
       </div>
 
       {/* Clean SVG Altitude Curve */}

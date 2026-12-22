@@ -15,6 +15,7 @@ import { computeAstroStats, formatAngle } from './utils/astroMath';
 import { isTargetVisibleFromLocation } from './utils/ephemeris';
 import { parseUrlState } from './utils/urlState';
 import { useGyroTargeting } from './hooks/useGyroTargeting';
+import { altAzToRaDec } from './utils/gyroMath';
 import type {
   CameraProfile,
   ObserverLocation,
@@ -28,15 +29,23 @@ const STORAGE_CUSTOM_CAMERAS = 'skyfov_custom_cameras_v1';
 const STORAGE_CUSTOM_PHONES = 'skyfov_custom_phones_v1';
 const STORAGE_CUSTOM_OPTICS = 'skyfov_custom_optics_v1';
 
-const INITIAL_SKY_CENTER = { raDeg: 83.8221, decDeg: -5.3911 };
+const DEFAULT_LOCATION = PRESET_LOCATIONS[7];
+
+function getLocalMeridianSkyCenter(
+  location: Pick<ObserverLocation, 'latitude' | 'longitude'>,
+  date: Date
+): { raDeg: number; decDeg: number } {
+  const az = location.latitude >= 0 ? 180 : 0;
+  return altAzToRaDec(60, az, location, date);
+}
 
 const INITIAL_TARGET: SkyTarget = {
   id: 'unselected',
   name: 'No target selected',
   catalog: 'NGC',
   type: 'Deep-Sky Object',
-  raDeg: INITIAL_SKY_CENTER.raDeg,
-  decDeg: INITIAL_SKY_CENTER.decDeg,
+  raDeg: 83.8221,
+  decDeg: -5.3911,
   sizeArcminW: 0,
   sizeArcminH: 0,
 };
@@ -101,15 +110,29 @@ export default function App() {
   const phones = useMemo(() => [...customPhones, ...basePhones], [customPhones, basePhones]);
   const optics = useMemo(() => [...customOptics, ...baseOptics], [customOptics, baseOptics]);
 
-  const [target, setTarget] = useState<SkyTarget>(INITIAL_TARGET);
+  const [isLiveTime, setIsLiveTime] = useState<boolean>(true);
+  const [observationTime, setObservationTime] = useState<Date>(() => new Date());
+  const [location, setLocation] = useState<ObserverLocation>(DEFAULT_LOCATION);
+
+  const initialSkyCenter = useMemo(
+    () => getLocalMeridianSkyCenter(DEFAULT_LOCATION, observationTime),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  const [target, setTarget] = useState<SkyTarget>({
+    ...INITIAL_TARGET,
+    raDeg: initialSkyCenter.raDeg,
+    decDeg: initialSkyCenter.decDeg,
+  });
   const [hasSelectedTarget, setHasSelectedTarget] = useState<boolean>(
     Boolean(urlInit.targetId)
   );
   const [framingRaDeg, setFramingRaDeg] = useState<number>(
-    urlInit.raDeg ?? INITIAL_SKY_CENTER.raDeg
+    urlInit.raDeg ?? initialSkyCenter.raDeg
   );
   const [framingDecDeg, setFramingDecDeg] = useState<number>(
-    urlInit.decDeg ?? INITIAL_SKY_CENTER.decDeg
+    urlInit.decDeg ?? initialSkyCenter.decDeg
   );
   const [surveyId, setSurveyId] = useState<string>(urlInit.surveyId ?? 'dss2');
 
@@ -126,13 +149,6 @@ export default function App() {
   });
 
   const [nightRed, setNightRed] = useState<boolean>(Boolean(urlInit.nightRed));
-  const [location, setLocation] = useState<ObserverLocation>(PRESET_LOCATIONS[7]);
-  const [dateStr, setDateStr] = useState<string>(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-      d.getDate()
-    ).padStart(2, '0')}`;
-  });
 
   // Open Gears panel by default on desktop; keep 'peek' on mobile for max sky space
   const [sheetDetent, setSheetDetent] = useState<SheetDetent>(() =>
@@ -152,6 +168,39 @@ export default function App() {
     initialMode?: 'camera' | 'phone';
   } | null>(null);
 
+  // Live observation clock tick (every 15 seconds while in LIVE mode)
+  useEffect(() => {
+    if (!isLiveTime) return;
+    const id = window.setInterval(() => {
+      setObservationTime(new Date());
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, [isLiveTime]);
+
+  const handleObservationTimeChange = useCallback((next: Date) => {
+    setIsLiveTime(false);
+    setObservationTime(next);
+  }, []);
+
+  const handleResetToLiveTime = useCallback(() => {
+    setIsLiveTime(true);
+    setObservationTime(new Date());
+  }, []);
+
+  const handleLocationChange = useCallback(
+    (nextLoc: ObserverLocation) => {
+      setLocation(nextLoc);
+      if (!hasSelectedTarget && !gyro.active) {
+        const nextCenter = getLocalMeridianSkyCenter(nextLoc, observationTime);
+        setFramingRaDeg(nextCenter.raDeg);
+        setFramingDecDeg(nextCenter.decDeg);
+        skyMapRef.current?.gotoRaDec(nextCenter.raDeg, nextCenter.decDeg);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hasSelectedTarget, observationTime]
+  );
+
   // Live Gyroscope Point-to-Sky targeting
   const handleGyroSkyUpdate = useCallback((raDeg: number, decDeg: number, rollDeg?: number) => {
     skyMapRef.current?.gotoRaDec(raDeg, decDeg);
@@ -164,11 +213,13 @@ export default function App() {
     gyro,
     toggleGyro,
     toggleFreeze,
+    pauseGyro,
     toggleSyncPa,
     syncToTarget,
     resetCalibration,
   } = useGyroTargeting({
     location,
+    observationTime,
     onUpdateSky: handleGyroSkyUpdate,
   });
 
@@ -337,9 +388,14 @@ export default function App() {
           setFramingDecDeg(target.decDeg);
         }}
         visibleTargets={visibleTargets}
+        observationTime={observationTime}
+        isLiveTime={isLiveTime}
+        onObservationTimeChange={handleObservationTimeChange}
+        onResetToLiveTime={handleResetToLiveTime}
         gyro={gyro}
         onToggleGyro={toggleGyro}
         onToggleFreeze={toggleFreeze}
+        onPauseGyro={pauseGyro}
         onToggleSyncPa={toggleSyncPa}
         onSyncCompass={() => syncToTarget(target.raDeg, target.decDeg)}
         onResetCalibration={resetCalibration}
@@ -506,9 +562,8 @@ export default function App() {
               <NightPlanner
                 target={target}
                 location={location}
-                onLocationChange={setLocation}
-                dateStr={dateStr}
-                onDateStrChange={setDateStr}
+                onLocationChange={handleLocationChange}
+                observationTime={observationTime}
               />
             </motion.div>
           )}

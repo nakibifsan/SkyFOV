@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 :root {
+  color-scheme: light;
+
   /* Safe-area insets */
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
@@ -17,6 +19,7 @@
 
   --glass-bg: rgba(255, 255, 255, 0.78);
   --glass-bg-strong: rgba(255, 255, 255, 0.88);
+  --glass-bg-popover: rgba(255, 255, 255, 0.94);
   --glass-bg-subtle: rgba(255, 255, 255, 0.6);
   --glass-border: rgba(255, 255, 255, 0.72);
   --glass-ring: rgba(17, 17, 19, 0.08);
@@ -51,16 +54,19 @@
 }
 
 [data-theme='night-red'] {
+  color-scheme: dark;
+
   --bg-root: #050000;
-  --bg-panel: rgba(14, 2, 2, 0.88);
-  --bg-card: rgba(22, 4, 4, 0.78);
+  --bg-panel: rgba(14, 2, 2, 0.92);
+  --bg-card: rgba(22, 4, 4, 0.82);
   --bg-input: rgba(255, 68, 68, 0.08);
-  --bg-header: rgba(12, 2, 2, 0.84);
+  --bg-header: rgba(12, 2, 2, 0.88);
   --text-header: #ff5c5c;
 
-  --glass-bg: rgba(12, 2, 2, 0.82);
-  --glass-bg-strong: rgba(16, 3, 3, 0.92);
-  --glass-bg-subtle: rgba(10, 1, 1, 0.72);
+  --glass-bg: rgba(12, 2, 2, 0.86);
+  --glass-bg-strong: rgba(12, 2, 2, 0.98);
+  --glass-bg-popover: rgba(12, 2, 2, 0.98);
+  --glass-bg-subtle: rgba(10, 1, 1, 0.78);
   --glass-border: rgba(255, 68, 68, 0.22);
   --glass-ring: rgba(255, 68, 68, 0.16);
   --glass-shadow:
@@ -136,10 +142,47 @@ body,
   overscroll-behavior: contain;
 }
 
+.glass-popover {
+  background: var(--glass-bg-popover);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 0.5px solid var(--glass-ring);
+  box-shadow: var(--glass-shadow);
+}
+
+[data-theme='night-red'] .glass-island,
+[data-theme='night-red'] .glass-pill {
+  backdrop-filter: blur(20px) saturate(100%);
+  -webkit-backdrop-filter: blur(20px) saturate(100%);
+}
+
+[data-theme='night-red'] .glass-popover,
+[data-theme='night-red'] .glass-sheet {
+  background: rgba(12, 2, 2, 0.98);
+  backdrop-filter: blur(20px) saturate(100%);
+  -webkit-backdrop-filter: blur(20px) saturate(100%);
+}
+
 [data-theme='night-red'] .glass-sheet {
   box-shadow:
     0 -10px 40px rgba(0, 0, 0, 0.72),
     inset 0 0.5px 0 rgba(255, 80, 80, 0.22);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-island,
+  .glass-pill,
+  .glass-sheet,
+  .glass-popover {
+    background: #ffffff;
+  }
+
+  [data-theme='night-red'] .glass-island,
+  [data-theme='night-red'] .glass-pill,
+  [data-theme='night-red'] .glass-sheet,
+  [data-theme='night-red'] .glass-popover {
+    background: #0c0202;
+  }
 }
 
 /* Subtle Nothing OS dot-matrix header accent */

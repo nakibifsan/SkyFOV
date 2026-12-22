@@ -83,7 +83,8 @@ export function deviceOrientationToAltAz(
   gammaDeg: number,
   screenAngleDeg = 0,
   azOffsetDeg = 0,
-  altOffsetDeg = 0
+  altOffsetDeg = 0,
+  fallbackRollDeg = 0
 ): GyroHorizResult {
   // Rear camera looks straight out the back of the device: (0, 0, -1)
   const [bx, by, bz] = rotateDeviceToEnu(0, 0, -1, alphaDeg, betaDeg, gammaDeg);
@@ -98,9 +99,9 @@ export function deviceOrientationToAltAz(
   const rawAltDeg = Math.asin(clampedBz) * RAD2DEG;
   const rawAzDeg = normalizeDeg360(Math.atan2(bx, by) * RAD2DEG);
 
-  // Compute camera roll relative to local horizon zenith
+  // Compute camera roll relative to local horizon zenith; preserve last valid roll near zenith
   const horizLen = Math.hypot(bx, by);
-  let rollDeg = 0;
+  let rollDeg = fallbackRollDeg;
   if (horizLen > 1e-4) {
     // Horizon-right vector = boresight x worldUp
     const rx = by / horizLen;

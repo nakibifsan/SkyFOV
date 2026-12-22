@@ -9,10 +9,13 @@ import {
 import { getHorizCoords } from '../utils/ephemeris';
 import type { ObserverLocation } from '../types/astro';
 
+export type GyroSensorSource = 'absolute' | 'webkit-compass' | 'relative';
+
 export interface GyroState {
   active: boolean;
   frozen: boolean;
   syncPa: boolean;
+  source: GyroSensorSource;
   permissionError: string | null;
   azimuthDeg: number;
   altitudeDeg: number;
@@ -26,6 +29,7 @@ export interface GyroState {
 
 interface UseGyroTargetingOptions {
   location: ObserverLocation;
+  observationTime: Date;
   onUpdateSky: (raDeg: number, decDeg: number, rollDeg?: number) => void;
 }
 
@@ -45,11 +49,16 @@ function getScreenOrientationAngle(): number {
   return typeof legacy === 'number' && Number.isFinite(legacy) ? legacy : 0;
 }
 
-export function useGyroTargeting({ location, onUpdateSky }: UseGyroTargetingOptions) {
+export function useGyroTargeting({
+  location,
+  observationTime,
+  onUpdateSky,
+}: UseGyroTargetingOptions) {
   const [state, setState] = useState<GyroState>({
     active: false,
     frozen: false,
     syncPa: false,
+    source: 'relative',
     permissionError: null,
     azimuthDeg: 180,
     altitudeDeg: 45,
@@ -65,24 +74,38 @@ export function useGyroTargeting({ location, onUpdateSky }: UseGyroTargetingOpti
   const frozenRef = useRef(state.frozen);
   const syncPaRef = useRef(state.syncPa);
   const locationRef = useRef(location);
+  const observationTimeRef = useRef(observationTime);
   const onUpdateSkyRef = useRef(onUpdateSky);
   const offsetRef = useRef({ az: 0, alt: 0 });
+  const headingOffsetRef = useRef<number | null>(null);
+  const lastRollRef = useRef(0);
   const rawRef = useRef<{ az: number; alt: number } | null>(null);
   const targetRawRef = useRef<{ az: number; alt: number; roll: number } | null>(null);
   const smoothRef = useRef<{ az: number; alt: number; roll: number } | null>(null);
   const usingAbsoluteRef = useRef(false);
+  const sourceRef = useRef<GyroSensorSource>('relative');
 
   activeRef.current = state.active;
   frozenRef.current = state.frozen;
   syncPaRef.current = state.syncPa;
   locationRef.current = location;
+  observationTimeRef.current = observationTime;
   onUpdateSkyRef.current = onUpdateSky;
 
   const stop = useCallback(() => {
-    setState((s) => ({ ...s, active: false, frozen: false, hasSignal: false }));
+    setState((s) => ({
+      ...s,
+      active: false,
+      frozen: false,
+      hasSignal: false,
+      source: 'relative',
+    }));
     smoothRef.current = null;
     rawRef.current = null;
+    targetRawRef.current = null;
+    headingOffsetRef.current = null;
     usingAbsoluteRef.current = false;
+    sourceRef.current = 'relative';
   }, []);
 
   const toggleGyro = useCallback(async () => {
@@ -132,6 +155,11 @@ export function useGyroTargeting({ location, onUpdateSky }: UseGyroTargetingOpti
     setState((s) => ({ ...s, frozen: !s.frozen }));
   }, []);
 
+  const pauseGyro = useCallback(() => {
+    if (!activeRef.current || frozenRef.current) return;
+    setState((s) => (s.active && !s.frozen ? { ...s, frozen: true } : s));
+  }, []);
+
   const toggleSyncPa = useCallback(() => {
     setState((s) => ({ ...s, syncPa: !s.syncPa }));
   }, []);
@@ -142,7 +170,7 @@ export function useGyroTargeting({ location, onUpdateSky }: UseGyroTargetingOpti
       targetRaDeg,
       targetDecDeg,
       locationRef.current,
-      new Date()
+      observationTimeRef.current
     );
     const nextAzOffset = shortestAngleDeltaDeg(rawRef.current.az, expected.azimuthDeg);
     const nextAltOffset = expected.altitudeDeg - rawRef.current.alt;
@@ -171,6 +199,7 @@ export function useGyroTargeting({ location, onUpdateSky }: UseGyroTargetingOpti
 
   const resetCalibration = useCallback(() => {
     offsetRef.current = { az: 0, alt: 0 };
+    headingOffsetRef.current = null;
     setState((s) => ({ ...s, azOffsetDeg: 0, altOffsetDeg: 0 }));
   }, []);
 
@@ -179,26 +208,65 @@ export function useGyroTargeting({ location, onUpdateSky }: UseGyroTargetingOpti
 
     const handleOrientation = (ev: Event, isAbsolute: boolean) => {
       if (!activeRef.current) return;
-      if (isAbsolute) usingAbsoluteRef.current = true;
+      if (isAbsolute && !usingAbsoluteRef.current) {
+        usingAbsoluteRef.current = true;
+        // Clear relative anchor when upgrading to absolute True North sensor
+        if (sourceRef.current === 'relative') {
+          offsetRef.current = { az: 0, alt: 0 };
+          headingOffsetRef.current = null;
+          setState((s) => ({
+            ...s,
+            source: 'absolute',
+            azOffsetDeg: 0,
+            altOffsetDeg: 0,
+          }));
+        } else {
+          setState((s) => ({ ...s, source: 'absolute' }));
+        }
+        sourceRef.current = 'absolute';
+      }
       if (!isAbsolute && usingAbsoluteRef.current) return;
 
       const e = ev as OrientationEventWithWebkit;
       if (e.beta === null || e.gamma === null || e.alpha === null) return;
 
       const screenAngle = getScreenOrientationAngle();
-      const raw = deviceOrientationToAltAz(e.alpha, e.beta, e.gamma, screenAngle, 0, 0);
+      const raw = deviceOrientationToAltAz(
+        e.alpha,
+        e.beta,
+        e.gamma,
+        screenAngle,
+        0,
+        0,
+        lastRollRef.current
+      );
+      lastRollRef.current = raw.rollDeg;
 
       // Prefer iOS webkitCompassHeading when available for North reference
       let rawAz = raw.azimuthDeg;
+      let nextSource: GyroSensorSource = isAbsolute ? 'absolute' : 'relative';
+
       if (
         !isAbsolute &&
         typeof e.webkitCompassHeading === 'number' &&
         Number.isFinite(e.webkitCompassHeading)
       ) {
-        // Compute current device-up azimuth delta so pitch/roll stays accurate while anchored to compass
+        nextSource = 'webkit-compass';
         const headingAz = normalizeDeg360(e.webkitCompassHeading);
-        const alphaOffset = shortestAngleDeltaDeg(e.alpha, 360 - headingAz);
-        rawAz = normalizeDeg360(raw.azimuthDeg + alphaOffset);
+        const absBeta = Math.abs(e.beta);
+        // Anchor headingOffset cleanly only when 15° <= |beta| <= 75° (or before first anchor)
+        if (
+          headingOffsetRef.current === null ||
+          (absBeta >= 15 && absBeta <= 75)
+        ) {
+          headingOffsetRef.current = shortestAngleDeltaDeg(e.alpha, 360 - headingAz);
+        }
+        rawAz = normalizeDeg360(raw.azimuthDeg + headingOffsetRef.current);
+      }
+
+      if (sourceRef.current !== nextSource) {
+        sourceRef.current = nextSource;
+        setState((s) => (s.source === nextSource ? s : { ...s, source: nextSource }));
       }
 
       rawRef.current = { az: rawAz, alt: raw.altitudeDeg };
@@ -243,7 +311,7 @@ export function useGyroTargeting({ location, onUpdateSky }: UseGyroTargetingOpti
         smoothRef.current.alt,
         smoothRef.current.az,
         locationRef.current,
-        new Date()
+        observationTimeRef.current
       );
 
       setState((s) => ({
@@ -277,6 +345,7 @@ export function useGyroTargeting({ location, onUpdateSky }: UseGyroTargetingOpti
     toggleGyro,
     stopGyro: stop,
     toggleFreeze,
+    pauseGyro,
     toggleSyncPa,
     syncToTarget,
     resetCalibration,

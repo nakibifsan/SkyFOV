@@ -315,20 +315,36 @@ export function computeMosaicPolygons(
 
   const polygons: [number, number][][] = [];
 
+  // Subdivide edges along the tangent plane for wide/ultrawide FOVs so projected
+  // borders stay accurate and do not distort or clip on Aladin Lite's STG view.
+  const maxSingleFov = Math.max(clampedW, clampedH);
+  const segsPerEdge = maxSingleFov > 15 ? Math.min(24, Math.max(4, Math.ceil(maxSingleFov / 6))) : 1;
+
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const cx = (c - (cols - 1) / 2) * stepX;
       const cy = (r - (rows - 1) / 2) * stepY;
 
-      const localCorners: [number, number][] = [
+      const corners: [number, number][] = [
         [cx - halfW, cy - halfH],
         [cx + halfW, cy - halfH],
         [cx + halfW, cy + halfH],
         [cx - halfW, cy + halfH],
-        [cx - halfW, cy - halfH],
       ];
 
-      const skyCorners = localCorners.map(([lx, ly]) => {
+      const localPoints: [number, number][] = [];
+      for (let e = 0; e < 4; e++) {
+        const [x0, y0] = corners[e];
+        const [x1, y1] = corners[(e + 1) % 4];
+        for (let s = 0; s < segsPerEdge; s++) {
+          const t = s / segsPerEdge;
+          localPoints.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]);
+        }
+      }
+      // Close polygon back to the first vertex
+      localPoints.push(corners[0]);
+
+      const skyCorners = localPoints.map(([lx, ly]) => {
         const xi = lx * cosPa + ly * sinPa;
         const eta = -lx * sinPa + ly * cosPa;
         return gnomonicUnproject(raDeg, decDeg, xi, eta);
