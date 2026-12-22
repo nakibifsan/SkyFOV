@@ -1,0 +1,47 @@
+/* Custom ultra-thin pill scrollbars for sheets, gear lists, and modals */
+
+/* Firefox */
+.astro-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(17, 17, 19, 0.18) transparent;
+  scrollbar-gutter: stable;
+}
+
+/* Chrome, Edge, Safari */
+.astro-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.astro-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.astro-scroll::-webkit-scrollbar-thumb {
+  background: rgba(17, 17, 19, 0.16);
+  border-radius: 999px;
+  transition: background 0.2s ease;
+}
+
+.astro-scroll:hover::-webkit-scrollbar-thumb,
+.astro-scroll:active::-webkit-scrollbar-thumb {
+  background: rgba(17, 17, 19, 0.34);
+}
+
+/* Night Red Mode */
+[data-theme='night'] .astro-scroll,
+[data-theme='night-red'] .astro-scroll {
+  scrollbar-color: rgba(229, 57, 53, 0.32) transparent;
+}
+
+[data-theme='night'] .astro-scroll::-webkit-scrollbar-thumb,
+[data-theme='night-red'] .astro-scroll::-webkit-scrollbar-thumb {
+  background: rgba(229, 57, 53, 0.28);
+}
+
+[data-theme='night'] .astro-scroll:hover::-webkit-scrollbar-thumb,
+[data-theme='night'] .astro-scroll:active::-webkit-scrollbar-thumb,
+[data-theme='night-red'] .astro-scroll:hover::-webkit-scrollbar-thumb,
+[data-theme='night-red'] .astro-scroll:active::-webkit-scrollbar-thumb {
+  background: rgba(229, 57, 53, 0.52);
+}
