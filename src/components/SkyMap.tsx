@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import A, { type AladinInstance, type GraphicOverlay } from 'aladin-lite';
 import { SPRINGS } from '../motion/tokens';
 import {
@@ -10,7 +10,6 @@ import {
   Crosshair,
   Eye,
   Flame,
-  Focus,
   Grid,
   Lock,
   Minus,
@@ -19,15 +18,19 @@ import {
   Smartphone,
   Target,
   Unlock,
+  X,
 } from 'lucide-react';
 import { SKY_SURVEYS } from '../constants/surveys';
 import { computeMosaicPolygons, formatDec, formatRa } from '../utils/astroMath';
 import { getHorizCoords } from '../utils/ephemeris';
+import { initSkyTracker, type SkyTrackerController } from '../utils/skyTracker';
+import { Slider } from './ui/slider';
 import type { ComputedAstroStats, ObserverLocation, SetupConfig, SkyTarget } from '../types/astro';
 import type { GyroState } from '../hooks/useGyroTargeting';
 
 export interface SkyMapHandle {
   gotoRaDec: (raDeg: number, decDeg: number) => void;
+  frameHere: () => void;
 }
 
 interface SkyMapProps {
@@ -48,9 +51,12 @@ interface SkyMapProps {
   onResetFramingToTarget: () => void;
   visibleTargets: SkyTarget[];
   observationTime: Date;
+  observationSpeed: number;
   isLiveTime: boolean;
   onObservationTimeChange: (next: Date) => void;
+  onObservationSpeedChange: (speed: number) => void;
   onResetToLiveTime: () => void;
+  skyTrackingEnabled: boolean;
   gyro: GyroState;
   onToggleGyro: () => void;
   onToggleFreeze: () => void;
@@ -58,6 +64,13 @@ interface SkyMapProps {
   onToggleSyncPa: () => void;
   onSyncCompass: () => void;
   onResetCalibration: () => void;
+  layersOpen: boolean;
+  onLayersOpenChange: (open: boolean) => void;
+  timeOpen: boolean;
+  onTimeOpenChange: (open: boolean) => void;
+  hideMapControls?: boolean;
+  hideMobileTimePill?: boolean;
+  onViewInfoChange?: (info: { raDeg: number; decDeg: number; fovDeg: number }) => void;
 }
 
 function formatDateTimeLocalInput(date: Date): string {
@@ -107,9 +120,12 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
     onResetFramingToTarget,
     visibleTargets,
     observationTime,
+    observationSpeed,
     isLiveTime,
     onObservationTimeChange,
+    onObservationSpeedChange,
     onResetToLiveTime,
+    skyTrackingEnabled,
     gyro,
     onToggleGyro,
     onToggleFreeze,
@@ -117,17 +133,23 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
     onToggleSyncPa,
     onSyncCompass,
     onResetCalibration,
+    layersOpen,
+    onLayersOpenChange,
+    timeOpen,
+    onTimeOpenChange,
+    hideMapControls = false,
+    hideMobileTimePill = false,
+    onViewInfoChange,
   },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const aladinRef = useRef<AladinInstance | null>(null);
+  const skyTrackerRef = useRef<SkyTrackerController | null>(null);
   const fovOverlay1Ref = useRef<GraphicOverlay | null>(null);
   const fovOverlay2Ref = useRef<GraphicOverlay | null>(null);
   const targetOverlayRef = useRef<GraphicOverlay | null>(null);
   const zoomAnimRef = useRef<number | null>(null);
-  const timeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const timePopoverRef = useRef<HTMLDivElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const [isReady, setIsReady] = useState(false);
@@ -139,11 +161,16 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
   const [viewCenter, setViewCenter] = useState<[number, number]>([framingRaDeg, framingDecDeg]);
   const [viewFovDeg, setViewFovDeg] = useState<number>(Math.max(stats1.mosaicFovWDeg * 1.8, 3));
   const [copiedCoords, setCopiedCoords] = useState(false);
-  const [timePopoverOpen, setTimePopoverOpen] = useState(false);
-  const [timePopoverPos, setTimePopoverPos] = useState<{ top: number; left: number }>({
-    top: 120,
-    left: 16,
-  });
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   useImperativeHandle(ref, () => ({
     gotoRaDec(raDeg: number, decDeg: number) {
@@ -154,7 +181,18 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
         // ignore transient call
       }
     },
+    frameHere() {
+      onUpdateFramingCenter(viewCenter[0], viewCenter[1]);
+    },
   }));
+
+  useEffect(() => {
+    onViewInfoChange?.({
+      raDeg: viewCenter[0],
+      decDeg: viewCenter[1],
+      fovDeg: viewFovDeg,
+    });
+  }, [onViewInfoChange, viewCenter, viewFovDeg]);
 
   useEffect(() => {
     let cancelled = false;
@@ -238,6 +276,7 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
         });
 
         aladinRef.current = aladin;
+        skyTrackerRef.current = initSkyTracker(aladin);
         fovOverlay1Ref.current = overlay1;
         fovOverlay2Ref.current = overlay2;
         targetOverlayRef.current = targetOverlay;
@@ -253,6 +292,8 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
 
     return () => {
       cancelled = true;
+      skyTrackerRef.current?.destroy();
+      skyTrackerRef.current = null;
       if (aladinRef.current?.destroy) {
         try {
           aladinRef.current.destroy();
@@ -264,6 +305,25 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!isReady) return;
+    skyTrackerRef.current?.setContext({
+      location,
+      observationTime,
+      speed: isLiveTime ? 1 : observationSpeed,
+    });
+  }, [isReady, location, observationTime, isLiveTime, observationSpeed]);
+
+  useEffect(() => {
+    if (!isReady) return;
+    skyTrackerRef.current?.setTrackingEnabled(skyTrackingEnabled);
+  }, [isReady, skyTrackingEnabled]);
+
+  useEffect(() => {
+    if (!isReady) return;
+    skyTrackerRef.current?.setGyroActive(gyro.active);
+  }, [isReady, gyro.active]);
 
   // Sync survey
   useEffect(() => {
@@ -318,6 +378,7 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
     if (prevTargetIdRef.current !== target.id) {
       prevTargetIdRef.current = target.id;
       aladinRef.current.gotoRaDec(framingRaDeg, framingDecDeg);
+      skyTrackerRef.current?.captureCurrentView();
       const idealFov = Math.min(
         175,
         Math.max(0.25, Math.max(stats1.mosaicFovWDeg * 1.8, (target.sizeArcminW / 60) * 2.4))
@@ -325,6 +386,11 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
       aladinRef.current.setFov(idealFov);
     }
   }, [isReady, gyro.active, target.id, target.sizeArcminW, framingRaDeg, framingDecDeg, stats1.mosaicFovWDeg]);
+
+  useEffect(() => {
+    if (!isReady || !skyTrackingEnabled || gyro.active) return;
+    skyTrackerRef.current?.captureCurrentView();
+  }, [isReady, target.id, skyTrackingEnabled, gyro.active]);
 
   // Auto-expand map FOV when switching to a wider lens/phone/mosaic
   useEffect(() => {
@@ -435,42 +501,39 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
     [viewCenter, location, observationTime]
   );
 
-  // Close Time popover on outside click or Escape
+  // Close Time or Layers sheet on Escape
   useEffect(() => {
-    if (!timePopoverOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const node = e.target as Node;
-      if (timePopoverRef.current?.contains(node)) return;
-      if (timeBtnRef.current?.contains(node)) return;
-      setTimePopoverOpen(false);
-    };
+    if (!timeOpen && !layersOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setTimePopoverOpen(false);
+      if (e.key === 'Escape') {
+        if (timeOpen) onTimeOpenChange(false);
+        if (layersOpen) onLayersOpenChange(false);
+      }
     };
-    document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [timePopoverOpen]);
+  }, [timeOpen, layersOpen, onTimeOpenChange, onLayersOpenChange]);
 
-  const handleToggleTimePopover = () => {
-    if (!timePopoverOpen && timeBtnRef.current) {
-      const rect = timeBtnRef.current.getBoundingClientRect();
-      const popoverW = 264;
-      const left = Math.max(12, Math.min(window.innerWidth - popoverW - 12, rect.left));
-      setTimePopoverPos({ top: rect.bottom + 8, left });
+  // Noon-to-noon observing night anchor:
+  // If current hour < 12, start at yesterday's 12:00 so the whole night stays centered.
+  const noonAnchor = useMemo(() => {
+    const d = new Date(observationTime);
+    if (d.getHours() < 12) {
+      d.setDate(d.getDate() - 1);
     }
-    setTimePopoverOpen((v) => !v);
-  };
+    d.setHours(12, 0, 0, 0);
+    return d;
+  }, [observationTime]);
 
-  const shiftObservationHours = (hours: number) => {
-    onObservationTimeChange(new Date(observationTime.getTime() + hours * 3600_000));
-  };
+  const noonSliderMinutes = useMemo(() => {
+    const diff = Math.round((observationTime.getTime() - noonAnchor.getTime()) / 60_000);
+    return Math.max(0, Math.min(1440, Math.round(diff / 5) * 5));
+  }, [observationTime, noonAnchor]);
 
   const setTonight21 = () => {
-    const next = new Date(observationTime);
+    const next = new Date(noonAnchor);
     next.setHours(21, 0, 0, 0);
     onObservationTimeChange(next);
   };
@@ -479,6 +542,7 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
     if (!aladinRef.current) return;
     onResetFramingToTarget();
     aladinRef.current.gotoRaDec(target.raDeg, target.decDeg);
+    skyTrackerRef.current?.captureCurrentView();
     const idealFov = Math.min(
       175,
       Math.max(0.25, Math.max(stats1.mosaicFovWDeg * 1.8, (target.sizeArcminW / 60) * 2.4))
@@ -583,9 +647,9 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
         </div>
       )}
 
-      {/* Floating Survey + Layer Pill Stack (equal-width 2-row on PC, aligned full-width single row on mobile) */}
+      {/* Desktop Floating Survey + Layer Pill Stack (moved into Layers sheet on mobile) */}
       <div
-        className="pointer-events-none absolute z-20 flex flex-nowrap items-center justify-between gap-1.5 top-[calc(max(12px,env(safe-area-inset-top))+54px)] left-[max(12px,env(safe-area-inset-left))] right-[max(12px,env(safe-area-inset-right))] md:left-auto md:top-[max(12px,env(safe-area-inset-top))] md:right-[max(16px,env(safe-area-inset-right))] md:w-[292px] md:flex-col md:items-stretch md:gap-2"
+        className="pointer-events-none absolute z-20 hidden md:flex md:left-auto md:top-[max(12px,env(safe-area-inset-top))] md:right-[max(16px,env(safe-area-inset-right))] md:w-[328px] md:flex-col md:items-stretch md:gap-2"
       >
         {/* Tools + Night Pill (Row 1 on PC, right side on mobile) */}
         <div className="glass-pill pointer-events-auto order-2 md:order-1 flex flex-[1.35] md:flex-none min-w-0 items-center justify-between gap-0.5 rounded-full p-1 md:w-full h-9 md:h-auto">
@@ -692,99 +756,462 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
         </div>
       </div>
 
-      {/* Floating Date & Time Pill (Global Observation Time) */}
-      <div
-        className="pointer-events-none absolute z-20 left-[max(12px,env(safe-area-inset-left))] top-[calc(max(12px,env(safe-area-inset-top))+98px)] md:left-[420px] md:top-[max(12px,env(safe-area-inset-top))]"
-      >
-        <button
-          ref={timeBtnRef}
-          type="button"
-          onClick={handleToggleTimePopover}
-          title="Change observation date & time"
-          aria-label="Change observation date and time"
-          className="glass-pill pointer-events-auto flex h-8 md:h-11 items-center gap-1.5 rounded-full px-3 md:px-3.5 font-mono-tabular text-[10.5px] md:text-[11px] font-semibold text-[var(--text-main)] transition-transform active:scale-95 cursor-pointer"
-        >
-          {isLiveTime ? (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
-          ) : (
-            <Clock className="h-3 w-3 shrink-0 text-[var(--accent)]" strokeWidth={1.9} />
+      {/* Portaled Layers Bottom Sheet */}
+      {createPortal(
+        <AnimatePresence>
+          {layersOpen && (
+            <div className="fixed inset-0 z-[110] flex items-end justify-center md:items-center md:p-4">
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.22 }}
+                onClick={() => onLayersOpenChange(false)}
+                aria-hidden="true"
+                className="fixed inset-0 bg-black/45"
+              />
+              <motion.section
+                role="dialog"
+                aria-modal="true"
+                aria-label="Map Layers"
+                initial={{ y: '100%', opacity: 0.85 }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={{ y: '100%', opacity: 0.85 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.85 }}
+                drag="y"
+                dragConstraints={{ top: 0, bottom: 0 }}
+                dragElastic={{ top: 0.04, bottom: 0.35 }}
+                dragMomentum={false}
+                onDragEnd={(_e, info) => {
+                  if (info.offset.y > 80 || info.velocity.y > 380) {
+                    onLayersOpenChange(false);
+                  }
+                }}
+                className="glass-solid relative z-10 flex w-full max-w-md flex-col gap-4 rounded-t-[24px] p-4 text-[14px] text-[var(--text-main)] md:rounded-[24px] max-h-[82dvh] overflow-y-auto overscroll-contain"
+                style={{
+                  paddingBottom: 'max(20px, env(safe-area-inset-bottom))',
+                }}
+              >
+              <div className="mx-auto h-1 w-10 rounded-full bg-[var(--text-muted)]/35 md:hidden" />
+
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[16px] font-semibold text-[var(--text-main)]">Layers</h2>
+                <button
+                  type="button"
+                  onClick={() => onLayersOpenChange(false)}
+                  aria-label="Close Layers"
+                  className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-main)] hover:bg-[var(--border)] cursor-pointer"
+                >
+                  <X className="h-5 w-5" strokeWidth={1.8} />
+                </button>
+              </div>
+
+              {/* Sky Survey */}
+              <div className="space-y-2">
+                <div className="text-[13px] font-semibold text-[var(--text-muted)]">
+                  Sky Survey
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {SKY_SURVEYS.map((s) => {
+                    const active = surveyId === s.id;
+                    const label =
+                      s.id === 'mellinger' ? 'Mel' : s.id === 'halpha' ? 'Hα' : 'DSS2';
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => onSurveyChange(s.id)}
+                        aria-pressed={active}
+                        className={`flex min-h-[48px] flex-col items-center justify-center rounded-2xl border px-2 py-2 text-[14px] font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm'
+                            : 'border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-main)] hover:bg-[var(--border)]'
+                        }`}
+                      >
+                        <span>{label}</span>
+                        <span
+                          className={`text-[11px] font-normal ${
+                            active ? 'text-white/90' : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {s.id === 'dss2' ? 'Color' : s.id === 'mellinger' ? 'Wide' : 'Nebula'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Map Overlays */}
+              <div className="space-y-2">
+                <div className="text-[13px] font-semibold text-[var(--text-muted)]">
+                  Overlays
+                </div>
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowGrid((v) => !v)}
+                    aria-pressed={showGrid}
+                    className={`flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 text-[14px] font-medium transition-colors cursor-pointer ${
+                      showGrid
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-main)]'
+                        : 'border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-main)]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Grid className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.8} />
+                      <span>Coordinate Grid</span>
+                    </span>
+                    <span className="text-[13px] font-semibold text-[var(--text-muted)]">
+                      {showGrid ? 'On' : 'Off'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setHalphaBoost((v) => !v)}
+                    aria-pressed={halphaBoost}
+                    className={`flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 text-[14px] font-medium transition-colors cursor-pointer ${
+                      halphaBoost
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-main)]'
+                        : 'border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-main)]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Flame className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.8} />
+                      <span>Hα Nebula Overlay</span>
+                    </span>
+                    <span className="text-[13px] font-semibold text-[var(--text-muted)]">
+                      {halphaBoost ? 'On' : 'Off'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowCatalogMarkers((v) => !v)}
+                    aria-pressed={showCatalogMarkers}
+                    className={`flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 text-[14px] font-medium transition-colors cursor-pointer ${
+                      showCatalogMarkers
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-main)]'
+                        : 'border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-main)]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Eye className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.8} />
+                      <span>Deep-Sky Markers ({visibleTargets.length})</span>
+                    </span>
+                    <span className="text-[13px] font-semibold text-[var(--text-muted)]">
+                      {showCatalogMarkers ? 'On' : 'Off'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCooFrame((f) => (f === 'equatorial' ? 'galactic' : 'equatorial'))
+                    }
+                    className="flex min-h-[48px] w-full items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--bg-input)] px-3.5 text-[14px] font-medium text-[var(--text-main)] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Compass className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.8} />
+                      <span>Coordinate System</span>
+                    </span>
+                    <span className="text-[13px] font-semibold text-[var(--text-muted)]">
+                      {cooFrame === 'equatorial' ? 'Equatorial' : 'Galactic'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Display & Aiming */}
+              <div className="space-y-2">
+                <div className="text-[13px] font-semibold text-[var(--text-muted)]">
+                  Display &amp; Aiming
+                </div>
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={onToggleNightRed}
+                    aria-pressed={nightRed}
+                    className={`flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 text-[14px] font-medium transition-colors cursor-pointer ${
+                      nightRed
+                        ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                        : 'border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-main)]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Moon className="h-4 w-4" strokeWidth={1.8} />
+                      <span>Night Mode (Red)</span>
+                    </span>
+                    <span
+                      className={`text-[13px] font-semibold ${
+                        nightRed ? 'text-white' : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {nightRed ? 'On' : 'Off'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onToggleGyro}
+                    aria-pressed={gyro.active}
+                    className={`flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 text-[14px] font-medium transition-colors cursor-pointer ${
+                      gyro.active
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-main)]'
+                        : 'border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-main)]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Smartphone className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.8} />
+                      <span>Point-to-Sky Gyroscope</span>
+                    </span>
+                    <span className="text-[13px] font-semibold text-[var(--text-muted)]">
+                      {gyro.active ? 'On' : 'Off'}
+                    </span>
+                  </button>
+
+                  {gyro.active && (
+                    <div className="grid grid-cols-3 gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={onToggleFreeze}
+                        className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-input)] px-2 text-[13px] font-medium text-[var(--text-main)] cursor-pointer"
+                      >
+                        {gyro.frozen ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
+                        <span>{gyro.frozen ? 'Resume' : 'Lock'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onSyncCompass}
+                        className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-input)] px-2 text-[13px] font-medium text-[var(--text-main)] cursor-pointer"
+                      >
+                        <Target className="h-4 w-4" />
+                        <span>Sync</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onToggleSyncPa}
+                        className={`flex min-h-[44px] items-center justify-center rounded-xl border px-2 text-[13px] font-medium cursor-pointer ${
+                          gyro.syncPa
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-main)]'
+                        }`}
+                      >
+                        Roll Sync
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+              </motion.section>
+            </div>
           )}
-          <span className="whitespace-nowrap">
-            {formatTimePillLabel(observationTime, isLiveTime)}
-          </span>
-        </button>
-      </div>
+        </AnimatePresence>,
+        document.body
+      )}
 
-      {/* Portaled Global Date & Time Popover */}
-      {timePopoverOpen &&
-        createPortal(
-          <div
-            ref={timePopoverRef}
-            className="glass-popover fixed z-[110] w-[264px] rounded-2xl p-3 text-[var(--text-main)]"
-            style={{ top: timePopoverPos.top, left: timePopoverPos.left }}
-          >
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Observation Time
-              </span>
-              <span
-                className={`rounded-full px-2 py-0.5 font-mono-tabular text-[9.5px] font-semibold ${
-                  isLiveTime
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'bg-[var(--bg-input)] text-[var(--text-muted)]'
-                }`}
-              >
-                {isLiveTime ? 'LIVE' : 'CUSTOM'}
-              </span>
-            </div>
-
-            <input
-              type="datetime-local"
-              aria-label="Observation Date and Time"
-              value={formatDateTimeLocalInput(observationTime)}
-              onChange={(e) => {
-                if (!e.target.value) return;
-                const parsed = new Date(e.target.value);
-                if (!Number.isNaN(parsed.getTime())) {
-                  onObservationTimeChange(parsed);
+      {/* Portaled Time Panel (mobile: bottom sheet, desktop: anchored above Time button) */}
+      {createPortal(
+        <AnimatePresence>
+          {timeOpen && (
+            <div
+              className={
+                isDesktop
+                  ? 'fixed inset-0 z-[110] pointer-events-none'
+                  : 'fixed inset-0 z-[110] flex items-end justify-center'
+              }
+            >
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                onClick={() => onTimeOpenChange(false)}
+                aria-hidden="true"
+                className={
+                  isDesktop
+                    ? 'fixed inset-0 pointer-events-auto bg-transparent'
+                    : 'fixed inset-0 bg-black/45'
                 }
-              }}
-              className="mb-2.5 h-9 w-full rounded-xl border-[0.5px] border-[var(--border)] bg-[var(--bg-input)] px-2.5 font-mono-tabular text-[11.5px] text-[var(--text-main)] focus:outline-none"
-            />
+              />
+              <motion.section
+                role="dialog"
+                aria-modal="true"
+                aria-label="Observation Time"
+                initial={
+                  isDesktop
+                    ? { opacity: 0, scale: 0.94, y: 12 }
+                    : { y: '100%', opacity: 0.85 }
+                }
+                animate={isDesktop ? { opacity: 1, scale: 1, y: 0 } : { y: 0, opacity: 1 }}
+                exit={
+                  isDesktop
+                    ? { opacity: 0, scale: 0.94, y: 12 }
+                    : { y: '100%', opacity: 0.85 }
+                }
+                transition={
+                  isDesktop
+                    ? { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                    : { type: 'spring', stiffness: 380, damping: 32, mass: 0.85 }
+                }
+                drag={!isDesktop ? 'y' : false}
+                dragConstraints={{ top: 0, bottom: 0 }}
+                dragElastic={{ top: 0.04, bottom: 0.35 }}
+                dragMomentum={false}
+                onDragEnd={(_e, info) => {
+                  if (!isDesktop && (info.offset.y > 80 || info.velocity.y > 380)) {
+                    onTimeOpenChange(false);
+                  }
+                }}
+                className={
+                  isDesktop
+                    ? 'glass-solid pointer-events-auto fixed z-10 flex w-[328px] flex-col gap-3.5 rounded-[24px] p-4 text-[14px] text-[var(--text-main)]'
+                    : 'glass-solid relative z-10 flex w-full max-w-md flex-col gap-3.5 rounded-t-[24px] p-4 text-[14px] text-[var(--text-main)]'
+                }
+                style={
+                  isDesktop
+                    ? {
+                        right: 'max(16px, env(safe-area-inset-right))',
+                        bottom: '116px',
+                        transformOrigin: 'bottom right',
+                      }
+                    : {
+                        paddingBottom: 'max(20px, env(safe-area-inset-bottom))',
+                      }
+                }
+              >
+              <div className="mx-auto h-1 w-10 rounded-full bg-[var(--text-muted)]/35 md:hidden" />
 
-            <div className="grid grid-cols-4 gap-1.5">
-              <button
-                type="button"
-                onClick={() => shiftObservationHours(-1)}
-                className="h-8 rounded-lg border-[0.5px] border-[var(--border)] bg-[var(--bg-input)] font-mono-tabular text-[10.5px] font-semibold text-[var(--text-main)] hover:brightness-95 cursor-pointer"
-              >
-                -1h
-              </button>
-              <button
-                type="button"
-                onClick={() => shiftObservationHours(1)}
-                className="h-8 rounded-lg border-[0.5px] border-[var(--border)] bg-[var(--bg-input)] font-mono-tabular text-[10.5px] font-semibold text-[var(--text-main)] hover:brightness-95 cursor-pointer"
-              >
-                +1h
-              </button>
-              <button
-                type="button"
-                onClick={setTonight21}
-                className="h-8 rounded-lg border-[0.5px] border-[var(--border)] bg-[var(--bg-input)] font-mono-tabular text-[10.5px] font-semibold text-[var(--text-main)] hover:brightness-95 cursor-pointer"
-              >
-                21:00
-              </button>
-              <button
-                type="button"
-                onClick={onResetToLiveTime}
-                className="h-8 rounded-lg bg-[var(--accent)] font-mono-tabular text-[10.5px] font-semibold text-white hover:brightness-105 cursor-pointer"
-              >
-                Now
-              </button>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-[16px] font-semibold text-[var(--text-main)]">
+                    Observation Time
+                  </h2>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 font-mono-tabular text-[11px] font-semibold ${
+                      isLiveTime
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'bg-[var(--bg-input)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {isLiveTime ? 'LIVE' : 'CUSTOM'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onTimeOpenChange(false)}
+                  aria-label="Close Time Panel"
+                  className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-main)] hover:bg-[var(--border)] cursor-pointer"
+                >
+                  <X className="h-5 w-5" strokeWidth={1.8} />
+                </button>
+              </div>
+
+              <input
+                type="datetime-local"
+                aria-label="Observation Date and Time"
+                value={formatDateTimeLocalInput(observationTime)}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  const parsed = new Date(e.target.value);
+                  if (!Number.isNaN(parsed.getTime())) {
+                    onObservationTimeChange(parsed);
+                  }
+                }}
+                className="h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--bg-input)] px-3 font-mono-tabular text-[14px] text-[var(--text-main)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
+              />
+
+              {/* Single Noon-to-Noon Slider */}
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg-input)] px-3.5 py-3">
+                <div className="mb-2.5 flex items-center justify-between text-[14px]">
+                  <span className="font-medium text-[var(--text-muted)]">Noon to noon</span>
+                  <span className="font-mono-tabular font-semibold text-[var(--text-main)]">
+                    {observationTime.toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false,
+                    })}
+                  </span>
+                </div>
+                <Slider
+                  aria-label="Noon to noon observation time"
+                  min={0}
+                  max={1440}
+                  step={5}
+                  value={[noonSliderMinutes]}
+                  onValueChange={(value) => {
+                    const next = new Date(noonAnchor.getTime() + (value[0] ?? 0) * 60_000);
+                    onObservationTimeChange(next);
+                  }}
+                />
+                <div className="mt-2 flex justify-between font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                  <span>12:00</span>
+                  <span>18:00</span>
+                  <span>00:00</span>
+                  <span>06:00</span>
+                  <span>12:00</span>
+                </div>
+              </div>
+
+              {/* Playback Speed */}
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg-input)] px-3.5 py-3">
+                <div className="mb-2.5 flex items-center justify-between text-[14px]">
+                  <span className="font-medium text-[var(--text-muted)]">Playback speed</span>
+                  <span className="font-mono-tabular font-semibold text-[var(--text-main)]">
+                    {observationSpeed === 0 ? 'Paused' : `${observationSpeed}×`}
+                  </span>
+                </div>
+                <Slider
+                  aria-label="Observation playback speed"
+                  min={0}
+                  max={3}
+                  step={1}
+                  value={[
+                    observationSpeed === 0
+                      ? 0
+                      : observationSpeed === 1
+                        ? 1
+                        : observationSpeed === 60
+                          ? 2
+                          : 3,
+                  ]}
+                  onValueChange={(value) => {
+                    const speeds = [0, 1, 60, 600];
+                    onObservationSpeedChange(speeds[value[0] ?? 0]);
+                  }}
+                />
+                <div className="mt-2 flex justify-between font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                  <span>Pause</span>
+                  <span>1×</span>
+                  <span>60×</span>
+                  <span>600×</span>
+                </div>
+              </div>
+
+              {/* Tonight & Now */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={setTonight21}
+                  className="h-11 rounded-xl border border-[var(--border)] bg-[var(--bg-input)] text-[14px] font-semibold text-[var(--text-main)] hover:bg-[var(--border)] cursor-pointer"
+                >
+                  Tonight
+                </button>
+                <button
+                  type="button"
+                  onClick={onResetToLiveTime}
+                  className="h-11 rounded-xl bg-[var(--accent)] text-[14px] font-semibold text-white hover:brightness-105 cursor-pointer"
+                >
+                  Now
+                </button>
+              </div>
+              </motion.section>
             </div>
-          </div>,
-          document.body
-        )}
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
 
       {/* Live Gyroscope Status Banner (only when active or error) */}
       {(gyro.active || gyro.permissionError) && (
@@ -845,9 +1272,10 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
         </div>
       )}
 
-      {/* Right-Edge Floating Map Controls (44x44px touch targets) */}
+      {/* Right-Edge Floating Map Controls (hidden while target search panel is open) */}
+      {!hideMapControls && (
       <div
-        className="absolute z-20 flex flex-col gap-2 right-[max(12px,env(safe-area-inset-right))] md:right-[max(16px,env(safe-area-inset-right))] top-[calc(max(12px,env(safe-area-inset-top))+96px)] md:top-[calc(max(12px,env(safe-area-inset-top))+104px)]"
+        className="absolute z-20 flex flex-col gap-2 right-[max(12px,env(safe-area-inset-right))] md:right-[max(16px,env(safe-area-inset-right))] top-[calc(max(12px,env(safe-area-inset-top))+52px)] md:top-[calc(max(12px,env(safe-area-inset-top))+104px)]"
       >
         <div className="glass-pill flex flex-col overflow-hidden rounded-full">
           <button
@@ -857,9 +1285,9 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
             aria-label="Zoom In"
             className="flex h-11 w-11 items-center justify-center text-[var(--text-main)] transition-colors hover:bg-[var(--bg-input)] cursor-pointer"
           >
-            <Plus className="h-4 w-4" strokeWidth={1.7} />
+            <Plus className="h-5 w-5" strokeWidth={1.8} />
           </button>
-          <div className="mx-2 h-[0.5px] bg-[var(--border)]" />
+          <div className="mx-2 h-[1px] bg-[var(--border)]" />
           <button
             type="button"
             onClick={() => handleZoom(1.5)}
@@ -867,21 +1295,21 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
             aria-label="Zoom Out"
             className="flex h-11 w-11 items-center justify-center text-[var(--text-main)] transition-colors hover:bg-[var(--bg-input)] cursor-pointer"
           >
-            <Minus className="h-4 w-4" strokeWidth={1.7} />
+            <Minus className="h-5 w-5" strokeWidth={1.8} />
           </button>
         </div>
 
         <button
           type="button"
           onClick={handleCenterOnTarget}
-          title="Center View on Target"
-          aria-label="Center View on Target"
+          title="Recenter on Target"
+          aria-label="Recenter on Target"
           className="glass-pill flex h-11 w-11 items-center justify-center rounded-full text-[var(--text-main)] transition-colors hover:bg-[var(--bg-input)] cursor-pointer"
         >
-          <Crosshair className="h-4 w-4" strokeWidth={1.7} />
+          <Crosshair className="h-5 w-5" strokeWidth={1.8} />
         </button>
 
-        {/* Live Gyroscope Point-to-Sky Toggle */}
+        {/* Live Gyroscope Point-to-Sky Toggle (desktop only; moved to Layers sheet on mobile) */}
         <motion.button
           type="button"
           whileHover={{ scale: 1.04 }}
@@ -890,7 +1318,7 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
           onClick={onToggleGyro}
           title={gyro.active ? 'Stop Live Gyroscope' : 'Point-to-Sky Live Gyroscope'}
           aria-label="Toggle Live Gyroscope Point-to-Sky"
-          className={`flex h-11 w-11 items-center justify-center rounded-full cursor-pointer ${
+          className={`hidden md:flex h-11 w-11 items-center justify-center rounded-full cursor-pointer ${
             gyro.active
               ? 'bg-[var(--accent)] text-white shadow-lg'
               : 'glass-pill text-[var(--text-main)] hover:bg-[var(--bg-input)]'
@@ -900,7 +1328,7 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
         </motion.button>
 
         {gyro.active && (
-          <>
+          <div className="hidden md:flex flex-col gap-2">
             <button
               type="button"
               onClick={onToggleFreeze}
@@ -938,57 +1366,125 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
             >
               PA
             </button>
-          </>
+          </div>
         )}
 
       </div>
+      )}
 
-      {/* Live Telemetry Coordinate Island + Bigger Frame Here Button */}
+      {/* Desktop Live Telemetry Coordinate Island + Stacked Time Pill */}
       <div
-        className="pointer-events-none absolute z-30 flex items-center justify-between gap-1.5 md:gap-2 left-[max(10px,env(safe-area-inset-left))] right-[max(10px,env(safe-area-inset-right))] bottom-[calc(max(12px,env(safe-area-inset-bottom))+118px)] md:left-auto md:right-[max(16px,env(safe-area-inset-right))] md:bottom-4"
+        className="pointer-events-none absolute z-30 hidden md:flex md:flex-col md:items-end gap-2 md:left-auto md:right-[max(16px,env(safe-area-inset-right))] md:bottom-4"
       >
         <button
           type="button"
-          onClick={handleCopyCoords}
-          title="Tap to copy RA/Dec & Alt/Az coordinates"
-          aria-label="Copy coordinates"
-          className="glass-pill pointer-events-auto flex flex-1 md:flex-none min-w-0 items-center justify-center gap-1.5 md:gap-2 whitespace-nowrap rounded-full px-2.5 md:px-3.5 h-10 md:h-12 font-mono-tabular text-[9.5px] sm:text-[10.5px] md:text-[11px] transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:brightness-[0.98] active:scale-[0.96] cursor-pointer"
+          onClick={() => onTimeOpenChange(!timeOpen)}
+          title="Change observation date & time"
+          aria-label="Change observation date and time"
+          className={`pointer-events-auto flex h-10 shrink-0 items-center justify-center gap-2 overflow-hidden rounded-full px-4 font-mono-tabular text-[12px] font-semibold transition-all active:scale-95 cursor-pointer ${
+            timeOpen
+              ? 'bg-[var(--accent)] text-white shadow-md'
+              : 'glass-pill text-[var(--text-main)] hover:brightness-[0.98]'
+          }`}
         >
-          {copiedCoords ? (
-            <span className="inline-flex items-center gap-1 font-semibold text-[var(--accent)]">
-              <Check className="h-3 w-3 shrink-0" strokeWidth={2.2} />
-              <span>Copied</span>
-            </span>
+          {isLiveTime ? (
+            <span
+              className={`h-2 w-2 rounded-full ${
+                timeOpen ? 'bg-white' : 'bg-[var(--accent)]'
+              }`}
+            />
           ) : (
-            <>
-              <span className="truncate font-semibold text-[var(--text-main)]">
-                {formatRa(viewCenter[0])} {formatDec(viewCenter[1])}
-              </span>
-              <span className="hidden sm:inline text-[var(--border-strong)]">·</span>
-              <span className="hidden sm:inline text-[var(--text-muted)]">
-                {viewHoriz.altitudeDeg.toFixed(0)}° {viewHoriz.azimuthDeg.toFixed(0)}°
-                {azimuthToCardinal(viewHoriz.azimuthDeg)}
-              </span>
-              <span className="shrink-0 text-[var(--border-strong)]">·</span>
-              <span className="shrink-0 text-[var(--text-muted)]">
-                {viewFovDeg >= 1 ? `${viewFovDeg.toFixed(1)}°` : `${(viewFovDeg * 60).toFixed(0)}'`}
-              </span>
-            </>
+            <Clock
+              className={`h-3.5 w-3.5 ${timeOpen ? 'text-white' : 'text-[var(--accent)]'}`}
+              strokeWidth={1.9}
+            />
           )}
+          <span className="whitespace-nowrap">
+            {formatTimePillLabel(observationTime, isLiveTime)}
+          </span>
         </button>
 
         <motion.button
           type="button"
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.93 }}
+          whileTap={{ scale: 0.96 }}
           transition={SPRINGS.tactile}
-          onClick={() => onUpdateFramingCenter(viewCenter[0], viewCenter[1])}
-          className="pointer-events-auto flex h-10 md:h-12 shrink-0 items-center gap-1.5 md:gap-2 whitespace-nowrap rounded-full bg-[var(--accent)] px-3.5 md:px-6 text-[11.5px] md:text-[13px] font-semibold text-white shadow-lg hover:brightness-105 cursor-pointer"
+          onClick={handleCopyCoords}
+          title="Tap to copy RA/Dec & Alt/Az coordinates"
+          aria-label="Copy coordinates"
+          className="glass-pill pointer-events-auto relative flex w-[328px] flex-none items-center justify-center whitespace-nowrap rounded-full px-3 h-11 font-mono-tabular text-[11px] transition-[filter] duration-150 hover:brightness-[0.98] cursor-pointer"
         >
-          <Focus className="h-3.5 w-3.5 md:h-4 md:w-4" strokeWidth={1.9} />
-          <span>Frame Here</span>
+          <span
+            className={`flex items-center gap-2 transition-opacity duration-150 ${
+              copiedCoords ? 'opacity-0' : 'opacity-100'
+            }`}
+          >
+            <span className="truncate font-semibold text-[var(--text-main)]">
+              {formatRa(viewCenter[0])} {formatDec(viewCenter[1])}
+            </span>
+            <span className="text-[var(--border-strong)]">·</span>
+            <span className="text-[var(--text-muted)]">
+              {viewHoriz.altitudeDeg.toFixed(0)}° {viewHoriz.azimuthDeg.toFixed(0)}°
+              {azimuthToCardinal(viewHoriz.azimuthDeg)}
+            </span>
+            <span className="shrink-0 text-[var(--border-strong)]">·</span>
+            <span className="shrink-0 text-[var(--text-muted)]">
+              {viewFovDeg >= 1 ? `${viewFovDeg.toFixed(1)}°` : `${(viewFovDeg * 60).toFixed(0)}'`}
+            </span>
+          </span>
+
+          <AnimatePresence>
+            {copiedCoords && (
+              <motion.span
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5 font-semibold text-[var(--accent)]"
+              >
+                <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                <span>Copied</span>
+              </motion.span>
+            )}
+          </AnimatePresence>
         </motion.button>
       </div>
+
+      {/* Mobile Floating Time Button (outside Gears sheet, sits above peek header) */}
+      <AnimatePresence>
+        {!hideMobileTimePill && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            onClick={() => onTimeOpenChange(!timeOpen)}
+            aria-expanded={timeOpen}
+            aria-label="Open observation time"
+            className={`fixed z-20 flex h-10 items-center justify-center gap-2 rounded-full px-3.5 font-mono-tabular text-[13px] font-semibold transition-colors active:scale-95 cursor-pointer md:hidden right-[max(12px,env(safe-area-inset-right))] bottom-[calc(max(14px,env(safe-area-inset-bottom))+122px)] ${
+              timeOpen
+                ? 'bg-[var(--accent)] text-white shadow-md'
+                : 'glass-pill text-[var(--text-main)] hover:brightness-[0.97]'
+            }`}
+          >
+            {isLiveTime ? (
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  timeOpen ? 'bg-white' : 'bg-[var(--accent)]'
+                }`}
+              />
+            ) : (
+              <Clock
+                className={`h-4 w-4 ${timeOpen ? 'text-white' : 'text-[var(--accent)]'}`}
+                strokeWidth={2}
+              />
+            )}
+            <span className="whitespace-nowrap">
+              {formatTimePillLabel(observationTime, isLiveTime)}
+            </span>
+          </motion.button>
+        )}
+      </AnimatePresence>
     </div>
   );
 });

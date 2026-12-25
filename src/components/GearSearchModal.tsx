@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Globe, Loader2, PlusCircle, Search } from 'lucide-react';
+import { Globe, Loader2, PlusCircle, Search, X } from 'lucide-react';
 import { resolveTargetWithSesame } from '../utils/sesameResolver';
 import {
   fetchOnlineCameras,
@@ -189,26 +189,37 @@ export function GearSearchModal({
 
   const title =
     kind === 'camera'
-      ? 'Search Camera / Astro Sensor'
+      ? 'Search Cameras'
       : kind === 'phone'
-        ? 'Search Smartphone Camera'
+        ? 'Search Phones'
         : kind === 'optic'
-          ? 'Search Lens / Telescope'
-          : `Search Sky Target (Visible from ${location.name})`;
+          ? 'Search Optics'
+          : 'Search Targets';
+
+  const subtitle =
+    kind === 'target' ? `Visible from ${location.name}` : undefined;
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
-      <DialogContent className="flex flex-col max-h-[85vh]">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+      <DialogContent className="flex flex-col gap-3.5 p-4 sm:p-5 max-h-[86dvh] w-[calc(100%-1.5rem)] max-w-lg">
+        <DialogHeader className="pr-12 space-y-1">
+          <DialogTitle className="text-[17px] font-semibold leading-tight text-[var(--text-main)]">
+            {title}
+          </DialogTitle>
+          {subtitle && (
+            <p className="text-[13px] text-[var(--text-muted)]">{subtitle}</p>
+          )}
         </DialogHeader>
 
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[var(--text-muted)]" />
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--accent)]"
+              strokeWidth={2}
+            />
             <Input
               autoFocus
-              className="pl-8"
+              className="h-11 rounded-full border border-[var(--border)] bg-[var(--bg-input)] pl-10 pr-10 text-[14px] text-[var(--text-main)] placeholder:text-[var(--text-muted)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -223,71 +234,84 @@ export function GearSearchModal({
               }}
               placeholder={
                 kind === 'target'
-                  ? 'Search M31, Orion, NGC 7000, or any SIMBAD object…'
-                  : 'Type brand, model, or fetch specs online…'
+                  ? 'M31, Orion, NGC 7000…'
+                  : 'Brand or model…'
               }
             />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label="Clear search"
+                className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--border)] hover:text-[var(--text-main)] cursor-pointer"
+              >
+                <X className="h-4 w-4" strokeWidth={2} />
+              </button>
+            )}
           </div>
           {query.trim() && (
             <Button
               type="button"
-              size="sm"
-              variant="secondary"
+              variant="default"
+              className="h-11 shrink-0 rounded-full px-4 text-[14px] font-semibold"
               onClick={handleOnlineFetch}
               disabled={onlineLoading}
             >
-              <Globe className="h-3.5 w-3.5" />
-              <span>
-                {onlineLoading
-                  ? 'Fetching…'
-                  : kind === 'target'
-                    ? 'Sesame'
-                    : 'Fetch Online'}
-              </span>
+              {onlineLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Globe className="h-4 w-4" />
+              )}
+              <span>{kind === 'target' ? 'Lookup' : 'Fetch'}</span>
             </Button>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-1">
-            {chips.map((c) => (
-              <Button
-                key={c}
-                type="button"
-                size="xs"
-                variant={chip === c ? 'default' : 'outline'}
-                className="rounded-full"
-                onClick={() => setChip(c)}
-              >
-                {c}
-              </Button>
-            ))}
+        <div className="space-y-2.5">
+          <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5">
+            {chips.map((c) => {
+              const active = chip === c;
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setChip(c)}
+                  className={`h-9 shrink-0 rounded-full border px-3.5 text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm'
+                      : 'border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-main)] hover:bg-[var(--border)]'
+                  }`}
+                >
+                  {c}
+                </button>
+              );
+            })}
           </div>
 
           {kind === 'target' && (
-            <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] cursor-pointer">
+            <label className="flex min-h-[36px] items-center justify-between gap-2 rounded-xl bg-[var(--bg-input)]/70 px-3 py-1.5 text-[13px] font-medium text-[var(--text-main)] cursor-pointer">
+              <span>Show objects below horizon</span>
               <Switch
                 checked={showBelowHorizon}
                 onCheckedChange={setShowBelowHorizon}
               />
-              <span>Show below-horizon</span>
             </label>
           )}
         </div>
 
         {onlineError && (
-          <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+          <div className="rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--accent)]">
             {onlineError}
           </div>
         )}
 
-        <div className="astro-scroll flex-1 overflow-y-auto space-y-1.5 pr-1 max-h-[52vh]">
+        <div className="astro-scroll flex-1 overflow-y-auto space-y-2 pr-0.5 max-h-[50dvh]">
           {kind === 'camera' &&
             filteredCameras.map((c) => (
               <button
                 key={c.id}
                 type="button"
-                className={`w-full text-left rounded-lg border p-2.5 transition-colors cursor-pointer ${
+                className={`w-full text-left rounded-2xl border p-3.5 transition-colors cursor-pointer ${
                   c.id === selectedId
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                     : 'border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--border-strong)]'
@@ -297,15 +321,15 @@ export function GearSearchModal({
                   onClose();
                 }}
               >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <strong className="text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="text-[14px] font-semibold text-[var(--text-main)]">
                     {c.brand} {c.model}
                   </strong>
                   <Badge variant="secondary">{c.category}</Badge>
                   {c.isCustom && <Badge variant="accent">Custom</Badge>}
                 </div>
-                <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
-                  {c.sensorWidthMm}×{c.sensorHeightMm}mm • {c.pixelPitchUm}µm • {c.resolutionX}×{c.resolutionY} • {c.colorType}
+                <div className="mt-1 font-mono-tabular text-[12.5px] text-[var(--text-muted)]">
+                  {c.sensorWidthMm}×{c.sensorHeightMm}mm · {c.pixelPitchUm}µm · {c.resolutionX}×{c.resolutionY} · {c.colorType}
                 </div>
               </button>
             ))}
@@ -315,7 +339,7 @@ export function GearSearchModal({
               <button
                 key={p.id}
                 type="button"
-                className={`w-full text-left rounded-lg border p-2.5 transition-colors cursor-pointer ${
+                className={`w-full text-left rounded-2xl border p-3.5 transition-colors cursor-pointer ${
                   p.id === selectedId
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                     : 'border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--border-strong)]'
@@ -325,15 +349,15 @@ export function GearSearchModal({
                   onClose();
                 }}
               >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <strong className="text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="text-[14px] font-semibold text-[var(--text-main)]">
                     {p.brand} {p.model}
                   </strong>
                   <Badge variant="secondary">{p.lensRole}</Badge>
                   {p.isCustom && <Badge variant="accent">Custom</Badge>}
                 </div>
-                <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
-                  {p.actualFocalLengthMm}mm ({p.equivFocalLengthMm}mm eq) • f/{p.maxAperture} • {p.sensorWidthMm}×{p.sensorHeightMm}mm • {p.pixelPitchUm}µm
+                <div className="mt-1 font-mono-tabular text-[12.5px] text-[var(--text-muted)]">
+                  {p.actualFocalLengthMm}mm ({p.equivFocalLengthMm}mm eq) · f/{p.maxAperture} · {p.sensorWidthMm}×{p.sensorHeightMm}mm
                 </div>
               </button>
             ))}
@@ -343,7 +367,7 @@ export function GearSearchModal({
               <button
                 key={o.id}
                 type="button"
-                className={`w-full text-left rounded-lg border p-2.5 transition-colors cursor-pointer ${
+                className={`w-full text-left rounded-2xl border p-3.5 transition-colors cursor-pointer ${
                   o.id === selectedId
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                     : 'border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--border-strong)]'
@@ -353,18 +377,18 @@ export function GearSearchModal({
                   onClose();
                 }}
               >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <strong className="text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="text-[14px] font-semibold text-[var(--text-main)]">
                     {o.brand} {o.model}
                   </strong>
                   <Badge variant="secondary">{o.type}</Badge>
                   {o.isCustom && <Badge variant="accent">Custom</Badge>}
                 </div>
-                <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+                <div className="mt-1 font-mono-tabular text-[12.5px] text-[var(--text-muted)]">
                   {o.minFocalMm && o.maxFocalMm
                     ? `${o.minFocalMm}–${o.maxFocalMm}mm`
                     : `${o.focalLengthMm}mm`}{' '}
-                  • f/{o.maxAperture}
+                  · f/{o.maxAperture}
                 </div>
               </button>
             ))}
@@ -376,7 +400,7 @@ export function GearSearchModal({
                 <button
                   key={t.id}
                   type="button"
-                  className={`w-full text-left rounded-lg border p-2.5 transition-colors cursor-pointer ${
+                  className={`w-full text-left rounded-2xl border p-3.5 transition-colors cursor-pointer ${
                     t.id === selectedId
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                       : 'border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--border-strong)]'
@@ -386,20 +410,32 @@ export function GearSearchModal({
                     onClose();
                   }}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <strong className="text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-[14px] font-semibold text-[var(--text-main)]">
                         {t.name}
-                        {t.commonName ? ` — ${t.commonName}` : ''}
-                      </strong>
-                      <Badge variant="secondary">{t.type}</Badge>
+                        {t.commonName ? (
+                          <span className="font-normal text-[var(--text-muted)]">
+                            {' '}
+                            — {t.commonName}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 text-[13px] text-[var(--text-muted)]">
+                        {t.type}
+                        {t.constellation ? ` · ${t.constellation}` : ''}
+                      </div>
                     </div>
-                    <Badge variant={maxAlt > 20 ? 'good' : maxAlt > 0 ? 'caution' : 'warn'}>
-                      {maxAlt > 0 ? `Max ${maxAlt.toFixed(0)}°` : 'Never Rises'}
+                    <Badge
+                      className="shrink-0"
+                      variant={maxAlt > 20 ? 'good' : maxAlt > 0 ? 'caution' : 'warn'}
+                    >
+                      {maxAlt > 0 ? `Max ${maxAlt.toFixed(0)}°` : 'Below'}
                     </Badge>
                   </div>
-                  <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
-                    {t.catalog} • {t.sizeArcminW}&apos;×{t.sizeArcminH}&apos; • Mag {t.magnitude ?? '—'} • {t.constellation ?? ''} ({t.bestSeason ?? ''})
+                  <div className="mt-1.5 font-mono-tabular text-[12px] text-[var(--text-muted)]">
+                    {t.sizeArcminW}&apos;×{t.sizeArcminH}&apos; · Mag {t.magnitude ?? '—'}
+                    {t.bestSeason ? ` · ${t.bestSeason}` : ''}
                   </div>
                 </button>
               );
@@ -409,16 +445,16 @@ export function GearSearchModal({
             (kind === 'phone' && filteredPhones.length === 0 && onlinePhones.length === 0) ||
             (kind === 'optic' && filteredOptics.length === 0 && onlineOptics.length === 0) ||
             (kind === 'target' && filteredTargets.length === 0)) && (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-card)]/60 px-4 py-8 text-center">
-              <p className="text-xs text-[var(--text-muted)]">
-                No matches found in the local catalog
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-input)]/50 px-4 py-8 text-center">
+              <p className="text-[14px] text-[var(--text-muted)]">
+                No matches in the local catalog
                 {query.trim() ? ` for "${query.trim()}"` : ''}.
               </p>
               {query.trim() && (
                 <Button
                   type="button"
                   variant="default"
-                  className="h-11 w-full max-w-sm gap-2 text-sm font-semibold shadow-md"
+                  className="h-11 w-full max-w-sm gap-2 rounded-full text-[14px] font-semibold shadow-md"
                   onClick={handleOnlineFetch}
                   disabled={onlineLoading}
                 >
@@ -429,10 +465,10 @@ export function GearSearchModal({
                   )}
                   <span>
                     {onlineLoading
-                      ? 'Fetching specs online…'
+                      ? 'Searching online…'
                       : kind === 'target'
-                        ? `Search "${query.trim()}" via CDS Sesame`
-                        : `Fetch "${query.trim()}" Specs Online`}
+                        ? `Search "${query.trim()}" online`
+                        : `Fetch "${query.trim()}" specs online`}
                   </span>
                 </Button>
               )}

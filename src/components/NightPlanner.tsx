@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { LocateFixed, Moon } from 'lucide-react';
 import { PRESET_LOCATIONS } from '../constants/surveys';
 import { computeNightEphemeris } from '../utils/ephemeris';
 import { DropdownSelect } from './ui/dropdown-select';
+import { Input } from './ui/input';
 import type { ObserverLocation, SkyTarget } from '../types/astro';
 
 interface NightPlannerProps {
@@ -10,6 +11,9 @@ interface NightPlannerProps {
   location: ObserverLocation;
   onLocationChange: (loc: ObserverLocation) => void;
   observationTime: Date;
+  skyTrackingEnabled: boolean;
+  onSkyTrackingChange: (enabled: boolean) => void;
+  gyroActive: boolean;
 }
 
 function formatTimeShort(d: Date | null): string {
@@ -22,8 +26,19 @@ export function NightPlanner({
   location,
   onLocationChange,
   observationTime,
+  skyTrackingEnabled,
+  onSkyTrackingChange,
+  gyroActive,
 }: NightPlannerProps) {
   const [gpsLoading, setGpsLoading] = useState(false);
+  const [latitudeText, setLatitudeText] = useState(String(location.latitude));
+  const [longitudeText, setLongitudeText] = useState(String(location.longitude));
+  const [locationError, setLocationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLatitudeText(String(location.latitude));
+    setLongitudeText(String(location.longitude));
+  }, [location.latitude, location.longitude]);
 
   const ephemeris = useMemo(
     () => computeNightEphemeris(target, location, observationTime),
@@ -46,6 +61,30 @@ export function NightPlanner({
       () => setGpsLoading(false),
       { timeout: 8000 }
     );
+  };
+
+  const applyCoordinates = () => {
+    const latitude = Number(latitudeText);
+    const longitude = Number(longitudeText);
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      setLocationError('Enter latitude from −90 to 90 and longitude from −180 to 180.');
+      return;
+    }
+
+    setLocationError(null);
+    onLocationChange({
+      ...location,
+      name: `Custom (${latitude.toFixed(2)}°, ${longitude.toFixed(2)}°)`,
+      latitude,
+      longitude,
+    });
   };
 
   const locationOptions = useMemo(() => {
@@ -141,6 +180,72 @@ export function NightPlanner({
           <span>{gpsLoading ? '…' : 'GPS'}</span>
         </button>
       </div>
+
+      <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--bg-input)] p-2.5">
+        <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+          <label className="space-y-1 text-[9px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            Latitude
+            <Input
+              aria-label="Observer latitude"
+              type="number"
+              min={-90}
+              max={90}
+              step="any"
+              value={latitudeText}
+              onChange={(event) => setLatitudeText(event.target.value)}
+              className="h-8 font-mono-tabular text-[11px]"
+            />
+          </label>
+          <label className="space-y-1 text-[9px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            Longitude
+            <Input
+              aria-label="Observer longitude"
+              type="number"
+              min={-180}
+              max={180}
+              step="any"
+              value={longitudeText}
+              onChange={(event) => setLongitudeText(event.target.value)}
+              className="h-8 font-mono-tabular text-[11px]"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={applyCoordinates}
+            className="h-8 rounded-lg bg-[var(--text-main)] px-3 text-[10px] font-semibold text-[var(--bg-root)] transition-opacity hover:opacity-90 cursor-pointer"
+          >
+            Set
+          </button>
+        </div>
+        {locationError && (
+          <p role="alert" className="text-[10px] text-[var(--accent)]">
+            {locationError}
+          </p>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 gap-2">
+        <button
+          type="button"
+          aria-pressed={skyTrackingEnabled}
+          onClick={() => onSkyTrackingChange(!skyTrackingEnabled)}
+          className={`min-h-10 rounded-xl border px-3 text-left transition-colors cursor-pointer ${
+            skyTrackingEnabled
+              ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-main)]'
+          }`}
+        >
+          <span className="block text-[10.5px] font-semibold">Sky rotation</span>
+          <span className="block text-[9px] text-[var(--text-muted)]">
+            {skyTrackingEnabled ? 'Tracking time and location' : 'Off'}
+          </span>
+        </button>
+      </div>
+      {gyroActive && skyTrackingEnabled && (
+        <p className="text-[10px] text-[var(--text-muted)]">
+          Phone pointing controls the view; sky rotation resumes when gyro stops.
+        </p>
+      )}
 
       {/* Clean SVG Altitude Curve */}
       <div className="pt-0.5">

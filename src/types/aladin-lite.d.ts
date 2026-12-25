@@ -31,6 +31,7 @@ declare module 'aladin-lite' {
   }
 
   export interface AladinInstance {
+    aladinDiv?: HTMLElement;
     setImageSurvey: (hips: string) => void;
     setOverlayImageLayer?: (
       hips: string,
@@ -45,6 +46,7 @@ declare module 'aladin-lite' {
     setFov: (fovDeg: number) => void;
     getFov: () => [number, number];
     getRaDec: () => [number, number];
+    setRotation: (rotationDeg: number) => void;
     setFrame: (frame: string) => void;
     setProjection?: (proj: string) => void;
     showCooGrid: () => void;

@@ -39,13 +39,13 @@ const DialogContent = React.forwardRef<
         exit={VARIANTS.dofModal.exit}
         transition={SPRINGS.expressive}
         className={cn(
-          'glass-island astro-scroll fixed left-[50%] top-[50%] z-50 grid w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 gap-3 rounded-[24px] p-4 text-[var(--text-main)] shadow-2xl max-h-[85dvh] overflow-y-auto overscroll-contain',
+          'glass-solid astro-scroll fixed left-[50%] top-[50%] z-50 grid w-[calc(100%-1.5rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 gap-3 rounded-[24px] p-4 text-[14px] text-[var(--text-main)] shadow-2xl max-h-[85dvh] overflow-y-auto overscroll-contain',
           className
         )}
       >
         {children}
-        <DialogPrimitive.Close className="absolute right-3.5 top-3.5 flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-input)] hover:text-[var(--text-main)] focus:outline-none cursor-pointer">
-          <X className="h-4 w-4" strokeWidth={1.7} />
+        <DialogPrimitive.Close className="absolute right-2.5 top-2.5 flex h-11 w-11 items-center justify-center rounded-full text-[var(--text-main)] transition-colors hover:bg-[var(--bg-input)] focus:outline-none cursor-pointer">
+          <X className="h-5 w-5" strokeWidth={1.8} />
           <span className="sr-only">Close</span>
         </DialogPrimitive.Close>
       </motion.div>

@@ -117,12 +117,12 @@ export function PaRulerDial({ value, onChange, className = '' }: PaRulerDialProp
   };
 
   return (
-    <div className={`flex items-center gap-2.5 select-none ${className}`}>
+    <div className={`flex items-center gap-2 md:gap-2.5 select-none ${className}`}>
       <div className="flex shrink-0 items-center gap-1">
-        <span className="text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
+        <span className="hidden md:inline text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
           PA
         </span>
-        <span className="font-mono-tabular w-[34px] text-right text-[12px] font-semibold text-[var(--text-main)]">
+        <span className="font-mono-tabular w-[38px] md:w-[34px] text-left md:text-right text-[13px] md:text-[12px] font-semibold text-[var(--text-main)]">
           {String(normalized).padStart(3, '0')}°
         </span>
       </div>
@@ -131,7 +131,7 @@ export function PaRulerDial({ value, onChange, className = '' }: PaRulerDialProp
       <div
         role="slider"
         tabIndex={0}
-        aria-label="Position Angle Ruler"
+        aria-label="Rotation Angle Ruler"
         aria-valuemin={0}
         aria-valuemax={360}
         aria-valuenow={normalized}
@@ -144,7 +144,7 @@ export function PaRulerDial({ value, onChange, className = '' }: PaRulerDialProp
           stopMomentum();
           onChange(0);
         }}
-        className="relative h-8 flex-1 cursor-ew-resize overflow-hidden rounded-full bg-[var(--bg-input)] border-[0.5px] border-[var(--border)] touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40"
+        className="relative h-9 md:h-8 flex-1 cursor-ew-resize overflow-hidden rounded-full bg-[var(--bg-input)] border border-[var(--border)] md:border-[0.5px] touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40"
         style={{
           maskImage:
             'linear-gradient(to right, transparent 0%, black 18%, black 82%, transparent 100%)',
@@ -199,11 +199,11 @@ export function PaRulerDial({ value, onChange, className = '' }: PaRulerDialProp
           onChange(0);
         }}
         disabled={normalized === 0}
-        aria-label="Reset Position Angle to 0 degrees"
-        title="Reset PA to 0°"
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-[0.5px] border-[var(--border)] bg-transparent text-[var(--text-muted)] transition-all duration-150 hover:bg-[var(--bg-input)] hover:text-[var(--text-main)] active:scale-90 disabled:opacity-30 cursor-pointer"
+        aria-label="Reset rotation to 0 degrees"
+        title="Reset rotation to 0°"
+        className="flex h-9 w-9 md:h-7 md:w-7 shrink-0 items-center justify-center rounded-full border border-[var(--border)] md:border-[0.5px] bg-transparent text-[var(--text-muted)] transition-all duration-150 hover:bg-[var(--bg-input)] hover:text-[var(--text-main)] active:scale-90 disabled:opacity-30 cursor-pointer"
       >
-        <RotateCcw className="h-3 w-3" strokeWidth={1.6} />
+        <RotateCcw className="h-3.5 w-3.5 md:h-3 md:w-3" strokeWidth={1.6} />
       </button>
     </div>
   );

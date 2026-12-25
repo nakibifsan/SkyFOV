@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
-import { GitCompare, Search } from 'lucide-react';
+import { Check, Copy, GitCompare } from 'lucide-react';
 import { SPRINGS, VARIANTS } from './motion/tokens';
 import { SkyMap, type SkyMapHandle } from './components/SkyMap';
 import { NightPlanner } from './components/NightPlanner';
 import { SetupPanel } from './components/SetupPanel';
 import { BottomSheet, type SheetDetent } from './components/BottomSheet';
 import { PaRulerDial } from './components/PaRulerDial';
+import { TargetSearchBar } from './components/TargetSearchBar';
 import { GearSearchModal, type SearchModalKind } from './components/GearSearchModal';
 import { CustomGearModal, type CustomModalKind } from './components/CustomGearModal';
 import { Button } from './components/ui/button';
 import { PRESET_LOCATIONS } from './constants/surveys';
-import { computeAstroStats, formatAngle } from './utils/astroMath';
-import { isTargetVisibleFromLocation } from './utils/ephemeris';
+import { computeAstroStats, formatAngle, formatDec, formatRa } from './utils/astroMath';
+import { getHorizCoords, isTargetVisibleFromLocation } from './utils/ephemeris';
 import { parseUrlState } from './utils/urlState';
 import { useGyroTargeting } from './hooks/useGyroTargeting';
 import { altAzToRaDec } from './utils/gyroMath';
@@ -28,6 +29,9 @@ import type {
 const STORAGE_CUSTOM_CAMERAS = 'skyfov_custom_cameras_v1';
 const STORAGE_CUSTOM_PHONES = 'skyfov_custom_phones_v1';
 const STORAGE_CUSTOM_OPTICS = 'skyfov_custom_optics_v1';
+const STORAGE_SETUP_1 = 'skyfov_setup1_v1';
+const STORAGE_SETUP_2 = 'skyfov_setup2_v1';
+const STORAGE_COMPARE_ENABLED = 'skyfov_compare_enabled_v1';
 
 const DEFAULT_LOCATION = PRESET_LOCATIONS[7];
 
@@ -87,6 +91,30 @@ function readLocalJson<T>(key: string): T[] {
   }
 }
 
+function readLocalSetup(key: string): Partial<SetupConfig> {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Partial<SetupConfig>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function readLocalBoolean(key: string, fallback = false): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export default function App() {
   const urlInit = useMemo(() => parseUrlState(), []);
   const skyMapRef = useRef<SkyMapHandle | null>(null);
@@ -112,7 +140,9 @@ export default function App() {
 
   const [isLiveTime, setIsLiveTime] = useState<boolean>(true);
   const [observationTime, setObservationTime] = useState<Date>(() => new Date());
+  const [observationSpeed, setObservationSpeed] = useState(1);
   const [location, setLocation] = useState<ObserverLocation>(DEFAULT_LOCATION);
+  const [skyTrackingEnabled, setSkyTrackingEnabled] = useState(true);
 
   const initialSkyCenter = useMemo(
     () => getLocalMeridianSkyCenter(DEFAULT_LOCATION, observationTime),
@@ -136,17 +166,46 @@ export default function App() {
   );
   const [surveyId, setSurveyId] = useState<string>(urlInit.surveyId ?? 'dss2');
 
-  const [setup1, setSetup1] = useState<SetupConfig>({
+  const [setup1, setSetup1] = useState<SetupConfig>(() => ({
     ...DEFAULT_SETUP_1,
+    ...readLocalSetup(STORAGE_SETUP_1),
     ...urlInit.setup1,
-  });
-  const [compareEnabled, setCompareEnabled] = useState<boolean>(
-    Boolean(urlInit.compareEnabled)
+  }));
+  const [compareEnabled, setCompareEnabled] = useState<boolean>(() =>
+    urlInit.compareEnabled !== undefined
+      ? Boolean(urlInit.compareEnabled)
+      : readLocalBoolean(STORAGE_COMPARE_ENABLED, false)
   );
-  const [setup2, setSetup2] = useState<SetupConfig>({
+  const [setup2, setSetup2] = useState<SetupConfig>(() => ({
     ...DEFAULT_SETUP_2,
+    ...readLocalSetup(STORAGE_SETUP_2),
     ...urlInit.setup2,
-  });
+  }));
+
+  // Persist user's active gear setups across visits
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_SETUP_1, JSON.stringify(setup1));
+    } catch {
+      // ignore storage quota / privacy mode errors
+    }
+  }, [setup1]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_SETUP_2, JSON.stringify(setup2));
+    } catch {
+      // ignore storage quota / privacy mode errors
+    }
+  }, [setup2]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_COMPARE_ENABLED, String(compareEnabled));
+    } catch {
+      // ignore storage quota / privacy mode errors
+    }
+  }, [compareEnabled]);
 
   const [nightRed, setNightRed] = useState<boolean>(Boolean(urlInit.nightRed));
 
@@ -158,6 +217,19 @@ export default function App() {
   );
   const [sheetTab, setSheetTab] = useState<'gear' | 'visibility'>('gear');
 
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [timeOpen, setTimeOpen] = useState(false);
+  const [targetSearchOpen, setTargetSearchOpen] = useState(false);
+  const [copiedCoords, setCopiedCoords] = useState(false);
+  const [viewInfo, setViewInfo] = useState<{ raDeg: number; decDeg: number; fovDeg: number }>({
+    raDeg: framingRaDeg,
+    decDeg: framingDecDeg,
+    fovDeg: 3,
+  });
+
+  const isMobileViewport = () =>
+    typeof window !== 'undefined' && !window.matchMedia('(min-width: 768px)').matches;
+
   const [searchModal, setSearchModal] = useState<{
     kind: SearchModalKind;
     slot: 1 | 2;
@@ -168,29 +240,114 @@ export default function App() {
     initialMode?: 'camera' | 'phone';
   } | null>(null);
 
-  // Live observation clock tick (every 15 seconds while in LIVE mode)
+  const handleLayersOpenChange = useCallback((next: boolean) => {
+    setLayersOpen(next);
+    if (next) {
+      setTimeOpen(false);
+      setTargetSearchOpen(false);
+      setSearchModal(null);
+      setCustomModal(null);
+      if (isMobileViewport()) setSheetDetent('peek');
+    }
+  }, []);
+
+  const handleTimeOpenChange = useCallback((next: boolean) => {
+    setTimeOpen(next);
+    if (next) {
+      setLayersOpen(false);
+      setTargetSearchOpen(false);
+      setSearchModal(null);
+      setCustomModal(null);
+      if (isMobileViewport()) setSheetDetent('peek');
+    }
+  }, []);
+
+  const handleTargetSearchOpenChange = useCallback((next: boolean) => {
+    setTargetSearchOpen(next);
+    if (next) {
+      setLayersOpen(false);
+      setTimeOpen(false);
+      setSearchModal(null);
+      setCustomModal(null);
+      if (isMobileViewport()) setSheetDetent('peek');
+    }
+  }, []);
+
+  const handleSheetDetentChange = useCallback((next: SheetDetent) => {
+    setSheetDetent(next);
+    if (next !== 'peek' && isMobileViewport()) {
+      setLayersOpen(false);
+      setTimeOpen(false);
+      setTargetSearchOpen(false);
+      setSearchModal(null);
+      setCustomModal(null);
+    }
+  }, []);
+
+  const openSearchModal = useCallback((config: { kind: SearchModalKind; slot: 1 | 2 }) => {
+    setLayersOpen(false);
+    setTimeOpen(false);
+    setTargetSearchOpen(false);
+    setCustomModal(null);
+    if (isMobileViewport()) setSheetDetent('peek');
+    setSearchModal(config);
+  }, []);
+
+  const openCustomModal = useCallback(
+    (config: { kind: CustomModalKind; slot: 1 | 2; initialMode?: 'camera' | 'phone' }) => {
+      setLayersOpen(false);
+      setTimeOpen(false);
+      setTargetSearchOpen(false);
+      setSearchModal(null);
+      if (isMobileViewport()) setSheetDetent('peek');
+      setCustomModal(config);
+    },
+    []
+  );
+
+  // Keep the shared observation clock live or advance custom time at its selected rate.
   useEffect(() => {
-    if (!isLiveTime) return;
+    if (isLiveTime) {
+      const id = window.setInterval(() => {
+        setObservationTime(new Date());
+      }, 15_000);
+      return () => window.clearInterval(id);
+    }
+    if (observationSpeed === 0) return;
+
+    let previousTick = Date.now();
     const id = window.setInterval(() => {
-      setObservationTime(new Date());
-    }, 15_000);
+      const now = Date.now();
+      const elapsedMs = now - previousTick;
+      previousTick = now;
+      setObservationTime((current) =>
+        new Date(current.getTime() + elapsedMs * observationSpeed)
+      );
+    }, 1000);
     return () => window.clearInterval(id);
-  }, [isLiveTime]);
+  }, [isLiveTime, observationSpeed]);
 
   const handleObservationTimeChange = useCallback((next: Date) => {
     setIsLiveTime(false);
+    setObservationSpeed(0);
     setObservationTime(next);
+  }, []);
+
+  const handleObservationSpeedChange = useCallback((speed: number) => {
+    setIsLiveTime(false);
+    setObservationSpeed(speed);
   }, []);
 
   const handleResetToLiveTime = useCallback(() => {
     setIsLiveTime(true);
+    setObservationSpeed(1);
     setObservationTime(new Date());
   }, []);
 
   const handleLocationChange = useCallback(
     (nextLoc: ObserverLocation) => {
       setLocation(nextLoc);
-      if (!hasSelectedTarget && !gyro.active) {
+      if (!hasSelectedTarget && !gyro.active && !skyTrackingEnabled) {
         const nextCenter = getLocalMeridianSkyCenter(nextLoc, observationTime);
         setFramingRaDeg(nextCenter.raDeg);
         setFramingDecDeg(nextCenter.decDeg);
@@ -198,7 +355,7 @@ export default function App() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hasSelectedTarget, observationTime]
+    [hasSelectedTarget, observationTime, skyTrackingEnabled]
   );
 
   // Live Gyroscope Point-to-Sky targeting
@@ -311,6 +468,35 @@ export default function App() {
     return `${camShort} + ${optShort}`;
   }, [setup1.mode, selectedCamera1, selectedPhone1, selectedOptic1]);
 
+  const viewHoriz = useMemo(
+    () => getHorizCoords(viewInfo.raDeg, viewInfo.decDeg, location, observationTime),
+    [viewInfo.raDeg, viewInfo.decDeg, location, observationTime]
+  );
+
+  const handleCopyCoords = useCallback(async () => {
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const cardinal = dirs[Math.round((((viewHoriz.azimuthDeg % 360) + 360) % 360) / 45) % 8];
+    const text = `RA ${formatRa(viewInfo.raDeg)} Dec ${formatDec(viewInfo.decDeg)} | Alt ${viewHoriz.altitudeDeg.toFixed(1)}° Az ${viewHoriz.azimuthDeg.toFixed(0)}° (${cardinal})`;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+      } catch {
+        // ignore
+      }
+      document.body.removeChild(ta);
+    }
+    setCopiedCoords(true);
+    window.setTimeout(() => setCopiedCoords(false), 1500);
+  }, [viewInfo.raDeg, viewInfo.decDeg, viewHoriz.altitudeDeg, viewHoriz.azimuthDeg]);
+
   const handleSelectTarget = (next: SkyTarget) => {
     setTarget(next);
     setHasSelectedTarget(true);
@@ -389,9 +575,12 @@ export default function App() {
         }}
         visibleTargets={visibleTargets}
         observationTime={observationTime}
+        observationSpeed={observationSpeed}
         isLiveTime={isLiveTime}
         onObservationTimeChange={handleObservationTimeChange}
+        onObservationSpeedChange={handleObservationSpeedChange}
         onResetToLiveTime={handleResetToLiveTime}
+        skyTrackingEnabled={skyTrackingEnabled}
         gyro={gyro}
         onToggleGyro={toggleGyro}
         onToggleFreeze={toggleFreeze}
@@ -399,72 +588,107 @@ export default function App() {
         onToggleSyncPa={toggleSyncPa}
         onSyncCompass={() => syncToTarget(target.raDeg, target.decDeg)}
         onResetCalibration={resetCalibration}
+        layersOpen={layersOpen}
+        onLayersOpenChange={handleLayersOpenChange}
+        timeOpen={timeOpen}
+        onTimeOpenChange={handleTimeOpenChange}
+        hideMapControls={targetSearchOpen}
+        hideMobileTimePill={sheetDetent !== 'peek' || targetSearchOpen || layersOpen}
+        onViewInfoChange={setViewInfo}
       />
 
-      {/* Top Floating Target Search Island (aligned with Gears panel on desktop) */}
-      <header
-        className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-center px-3 md:px-4"
-        style={{
-          paddingTop: 'max(12px, env(safe-area-inset-top))',
-          paddingLeft: 'max(12px, env(safe-area-inset-left))',
-          paddingRight: 'max(12px, env(safe-area-inset-right))',
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => setSearchModal({ kind: 'target', slot: 1 })}
-          className="glass-island pointer-events-auto flex h-11 w-full items-center gap-2 rounded-full px-4 text-left transition-all hover:brightness-[0.98] cursor-pointer md:w-[396px]"
-        >
-          <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.8} />
-          {hasSelectedTarget ? (
-            <>
-              <span className="truncate text-[12.5px] font-semibold text-[var(--text-main)]">
-                {target.name}
-                {target.commonName ? (
-                  <span className="font-normal text-[var(--text-muted)]">
-                    {' '}
-                    — {target.commonName}
-                  </span>
-                ) : null}
-              </span>
-              <span className="ml-auto shrink-0 font-mono-tabular text-[10.5px] text-[var(--text-muted)]">
-                {target.sizeArcminW}&apos;×{target.sizeArcminH}&apos;
-              </span>
-            </>
-          ) : (
-            <span className="truncate text-[12.5px] text-[var(--text-muted)]">
-              Search targets (Messier, NGC, IC…)
-            </span>
-          )}
-        </button>
-      </header>
+      {/* Top Floating Target Search Bar + Attached Results Panel */}
+      <TargetSearchBar
+        open={targetSearchOpen}
+        onOpenChange={handleTargetSearchOpenChange}
+        targets={targets}
+        location={location}
+        target={target}
+        hasSelectedTarget={hasSelectedTarget}
+        onSelectTarget={handleSelectTarget}
+        layersOpen={layersOpen}
+        onToggleLayers={() => handleLayersOpenChange(!layersOpen)}
+      />
 
-      {/* iOS-Style Bottom Sheet (Peek -> Half -> Full) */}
+      {/* Unified Bottom Sheet (mobile redesign / original desktop side panel) */}
       <BottomSheet
         detent={sheetDetent}
-        onDetentChange={setSheetDetent}
-        peekContent={
-          <div className="space-y-2">
-            {/* Compact Active Setup + Live FOV */}
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="min-w-0 truncate text-[13px] font-semibold tracking-tight text-[var(--text-main)]">
-                {activeSetupLabel}
+        onDetentChange={handleSheetDetentChange}
+        hiddenOnDesktop={targetSearchOpen}
+        peekTitle={
+          <>
+            {/* Mobile: Camera + Lens, FOV + Rotation dial */}
+            <div className="min-w-0 space-y-2 md:hidden">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="min-w-0 truncate text-[14px] font-semibold leading-tight text-[var(--text-main)]">
+                  {activeSetupLabel}
+                </div>
+                <div className="shrink-0 font-mono-tabular text-[13px] font-semibold leading-tight text-[var(--accent)]">
+                  {formatAngle(stats1.mosaicFovWDeg)} × {formatAngle(stats1.mosaicFovHDeg)}
+                </div>
               </div>
-              <div className="shrink-0 font-mono-tabular text-[12px] font-semibold text-[var(--accent)]">
-                {formatAngle(stats1.mosaicFovWDeg)} × {formatAngle(stats1.mosaicFovHDeg)}
-              </div>
+              <PaRulerDial
+                value={setup1.paDeg}
+                onChange={(paDeg) => setSetup1((s) => ({ ...s, paDeg }))}
+              />
             </div>
 
-            {/* Tactile Horizontal PA° Ruler Dial */}
-            <PaRulerDial
-              value={setup1.paDeg}
-              onChange={(paDeg) => setSetup1((s) => ({ ...s, paDeg }))}
-            />
-          </div>
+            {/* Desktop: original setup + FOV + inline PA ruler dial */}
+            <div className="hidden md:block space-y-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="min-w-0 truncate text-[13px] font-semibold tracking-tight text-[var(--text-main)]">
+                  {activeSetupLabel}
+                </div>
+                <div className="shrink-0 font-mono-tabular text-[12px] font-semibold text-[var(--accent)]">
+                  {formatAngle(stats1.mosaicFovWDeg)} × {formatAngle(stats1.mosaicFovHDeg)}
+                </div>
+              </div>
+              <PaRulerDial
+                value={setup1.paDeg}
+                onChange={(paDeg) => setSetup1((s) => ({ ...s, paDeg }))}
+              />
+            </div>
+          </>
         }
       >
+        {/* Sky Coordinates Card (mobile expanded sheet only; desktop keeps bottom-right pill) */}
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--bg-input)]/70 px-3.5 py-2.5 md:hidden">
+          <div className="min-w-0 space-y-0.5">
+            <div className="text-[12px] font-semibold text-[var(--text-muted)]">
+              View Coordinates
+            </div>
+            <div className="truncate font-mono-tabular text-[14px] font-semibold text-[var(--text-main)]">
+              {formatRa(viewInfo.raDeg)} {formatDec(viewInfo.decDeg)}
+            </div>
+            <div className="font-mono-tabular text-[13px] text-[var(--text-muted)]">
+              Alt {viewHoriz.altitudeDeg.toFixed(0)}° · Az {viewHoriz.azimuthDeg.toFixed(0)}° · Map{' '}
+              {viewInfo.fovDeg >= 1
+                ? `${viewInfo.fovDeg.toFixed(1)}°`
+                : `${(viewInfo.fovDeg * 60).toFixed(0)}'`}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyCoords}
+            aria-label="Copy view coordinates"
+            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-panel)] px-3.5 text-[14px] font-medium text-[var(--text-main)] hover:bg-[var(--border)] cursor-pointer"
+          >
+            {copiedCoords ? (
+              <>
+                <Check className="h-4 w-4 text-[var(--accent)]" strokeWidth={2.2} />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-4 w-4" strokeWidth={1.8} />
+                <span>Copy</span>
+              </>
+            )}
+          </button>
+        </div>
+
         {/* Sheet Section Switcher (Gear & Optics | Visibility) with layoutId pill glide */}
-        <div className="mb-3 flex items-center gap-1 rounded-full border-[0.5px] border-[var(--border)] bg-[var(--bg-input)] p-0.5">
+        <div className="mb-3 flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg-input)] p-1 md:p-0.5">
           {(['gear', 'visibility'] as const).map((tab) => {
             const active = sheetTab === tab;
             return (
@@ -472,7 +696,7 @@ export default function App() {
                 key={tab}
                 type="button"
                 onClick={() => setSheetTab(tab)}
-                className={`relative flex-1 rounded-full py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer ${
+                className={`relative flex min-h-[40px] md:min-h-0 md:py-1.5 flex-1 items-center justify-center rounded-full px-2 text-[14px] md:text-[11.5px] font-semibold transition-colors cursor-pointer ${
                   active
                     ? 'text-[var(--text-main)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -513,19 +737,19 @@ export default function App() {
                 phones={phones}
                 optics={optics}
                 stats={stats1}
-                onOpenSearch={(kind) => setSearchModal({ kind, slot: 1 })}
+                onOpenSearch={(kind) => openSearchModal({ kind, slot: 1 })}
                 onOpenCustom={(kind) =>
-                  setCustomModal({ kind, slot: 1, initialMode: setup1.mode })
+                  openCustomModal({ kind, slot: 1, initialMode: setup1.mode })
                 }
               />
 
               <Button
                 type="button"
                 variant={compareEnabled ? 'secondary' : 'outline'}
-                className="w-full"
+                className="min-h-[44px] w-full text-[14px]"
                 onClick={() => setCompareEnabled((v) => !v)}
               >
-                <GitCompare className="h-3.5 w-3.5" strokeWidth={1.6} />
+                <GitCompare className="h-4 w-4" strokeWidth={1.8} />
                 <span>
                   {compareEnabled ? 'Hide Comparison Setup #2' : 'Compare Setup #2'}
                 </span>
@@ -543,9 +767,9 @@ export default function App() {
                     phones={phones}
                     optics={optics}
                     stats={stats2}
-                    onOpenSearch={(kind) => setSearchModal({ kind, slot: 2 })}
+                    onOpenSearch={(kind) => openSearchModal({ kind, slot: 2 })}
                     onOpenCustom={(kind) =>
-                      setCustomModal({ kind, slot: 2, initialMode: setup2.mode })
+                      openCustomModal({ kind, slot: 2, initialMode: setup2.mode })
                     }
                   />
                 </div>
@@ -564,6 +788,9 @@ export default function App() {
                 location={location}
                 onLocationChange={handleLocationChange}
                 observationTime={observationTime}
+                skyTrackingEnabled={skyTrackingEnabled}
+                onSkyTrackingChange={setSkyTrackingEnabled}
+                gyroActive={gyro.active}
               />
             </motion.div>
           )}
