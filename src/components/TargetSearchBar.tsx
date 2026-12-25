@@ -67,16 +67,12 @@ export function TargetSearchBar({
     });
   }, [targets, chip, q, showBelowHorizon, location]);
 
-  // Reset search query/errors and focus input when opened
+  // Reset search query/errors when opened (do not auto-focus input so mobile keyboard stays closed)
   useEffect(() => {
     if (open) {
       setQuery('');
       setChip('All');
       setOnlineError(null);
-      const id = window.requestAnimationFrame(() => {
-        inputRef.current?.focus();
-      });
-      return () => window.cancelAnimationFrame(id);
     }
   }, [open]);
 
@@ -185,13 +181,11 @@ export function TargetSearchBar({
       >
         <div
           ref={containerRef}
-          className={`pointer-events-auto relative min-w-0 flex-1 md:w-[396px] md:flex-none ${
-            showExpandedFrame ? 'glass-solid rounded-[22px]' : ''
-          }`}
+          className="pointer-events-auto relative min-w-0 flex-1 md:w-[396px] md:flex-none"
         >
-          {/* Top Search Bar (turns into active input when open) */}
+          {/* Top Search Bar (turns into active input when open, sits above dropdown) */}
           {showExpandedFrame ? (
-            <div className="flex h-11 w-full items-center gap-2 rounded-t-[22px] rounded-b-none pl-4 pr-1.5">
+            <div className="glass-solid relative z-20 flex h-11 w-full items-center gap-2 rounded-t-[22px] rounded-b-none border-b-0 pl-4 pr-1.5">
               <Search className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={2} />
               <input
                 ref={inputRef}
@@ -263,16 +257,20 @@ export function TargetSearchBar({
             </button>
           )}
 
-          {/* Attached Expanding Results Panel */}
+          {/* Attached Expanding Results Panel (pure GPU transform + opacity, no backdrop-filter/clip-path re-raster) */}
           <AnimatePresence initial={false} onExitComplete={() => setPanelMounted(false)}>
             {open && (
               <motion.div
                 key="target-search-panel"
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="overflow-hidden rounded-b-[22px] will-change-[height,opacity]"
+                initial={{ opacity: 0, y: -12, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -10, scale: 0.99 }}
+                transition={{ type: 'spring', stiffness: 440, damping: 34, mass: 0.8 }}
+                style={{
+                  transformOrigin: 'top center',
+                  willChange: 'transform, opacity',
+                }}
+                className="absolute inset-x-0 top-full z-10 overflow-hidden rounded-t-none rounded-b-[22px] border border-t-0 border-[var(--glass-ring)] bg-[var(--bg-panel)] shadow-[var(--glass-shadow)]"
               >
                 <div className="flex max-h-[min(75dvh,calc(100dvh-84px))] flex-col gap-2.5 border-t border-[var(--border)] px-3.5 pb-3.5 pt-2.5">
                   {/* 1. Filter Chips (mouse wheel + click-drag + touch horizontal slide) */}

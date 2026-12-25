@@ -84,6 +84,7 @@ export function useGyroTargeting({
   const smoothRef = useRef<{ az: number; alt: number; roll: number } | null>(null);
   const usingAbsoluteRef = useRef(false);
   const sourceRef = useRef<GyroSensorSource>('relative');
+  const lastUiSyncRef = useRef(0);
 
   activeRef.current = state.active;
   frozenRef.current = state.frozen;
@@ -117,7 +118,7 @@ export function useGyroTargeting({
     if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
       setState((s) => ({
         ...s,
-        permissionError: 'Device orientation sensor is not supported on this device.',
+        permissionError: 'No Gyro Found',
       }));
       return;
     }
@@ -129,14 +130,14 @@ export function useGyroTargeting({
         if (res !== 'granted') {
           setState((s) => ({
             ...s,
-            permissionError: 'Motion sensor permission denied.',
+            permissionError: 'Permission Denied',
           }));
           return;
         }
       } catch {
         setState((s) => ({
           ...s,
-          permissionError: 'Could not request motion sensor permission (requires HTTPS).',
+          permissionError: 'Permission Denied',
         }));
         return;
       }
@@ -314,15 +315,23 @@ export function useGyroTargeting({
         observationTimeRef.current
       );
 
-      setState((s) => ({
-        ...s,
-        hasSignal: true,
-        azimuthDeg: smoothRef.current!.az,
-        altitudeDeg: smoothRef.current!.alt,
-        rollDeg: smoothRef.current!.roll,
-        raDeg: eq.raDeg,
-        decDeg: eq.decDeg,
-      }));
+      // Update sky canvas at native refresh rate, but throttle React HUD state
+      // to ~6.5fps (150ms) so UI panels/sheets animate without 60Hz re-render jitter.
+      if (now - lastUiSyncRef.current >= 150) {
+        lastUiSyncRef.current = now;
+        const nextAz = smoothRef.current.az;
+        const nextAlt = smoothRef.current.alt;
+        const nextRoll = smoothRef.current.roll;
+        setState((s) => ({
+          ...s,
+          hasSignal: true,
+          azimuthDeg: nextAz,
+          altitudeDeg: nextAlt,
+          rollDeg: nextRoll,
+          raDeg: eq.raDeg,
+          decDeg: eq.decDeg,
+        }));
+      }
 
       onUpdateSkyRef.current(
         eq.raDeg,
@@ -333,12 +342,35 @@ export function useGyroTargeting({
 
     rafId = requestAnimationFrame(tick);
 
+    // If no sensor event arrives within 2s, report sensor not found and turn back off
+    const signalTimeoutId = window.setTimeout(() => {
+      if (activeRef.current && !rawRef.current) {
+        setState((s) => ({
+          ...s,
+          active: false,
+          frozen: false,
+          hasSignal: false,
+          permissionError: 'No Gyro Found',
+        }));
+      }
+    }, 2000);
+
     return () => {
+      window.clearTimeout(signalTimeoutId);
       cancelAnimationFrame(rafId);
       window.removeEventListener('deviceorientationabsolute', onAbs, true);
       window.removeEventListener('deviceorientation', onRel, true);
     };
   }, [state.active]);
+
+  // Auto-clear permission/sensor error after 3.5s so the button returns to Paused
+  useEffect(() => {
+    if (!state.permissionError) return;
+    const id = window.setTimeout(() => {
+      setState((s) => (s.permissionError ? { ...s, permissionError: null } : s));
+    }, 3500);
+    return () => window.clearTimeout(id);
+  }, [state.permissionError]);
 
   return {
     gyro: state,

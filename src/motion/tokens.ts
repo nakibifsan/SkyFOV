@@ -10,26 +10,26 @@ export const SPRINGS = {
   dial: { type: 'spring' as const, stiffness: 300, damping: 28 },
 };
 
-// GPU-friendly blur variants (capped <= 10px for mobile 60/120fps)
+// GPU-composited 120Hz variants (pure transform + opacity, zero filter/layout thrash)
 export const VARIANTS = {
   // Search modal, + Custom gear drawer, detail popovers
   dofModal: {
-    initial: { opacity: 0, scale: 0.94, y: 18, filter: 'blur(10px)' },
-    animate: { opacity: 1, scale: 1, y: 0, filter: 'blur(0px)' },
-    exit: { opacity: 0, scale: 0.96, y: 10, filter: 'blur(8px)' },
+    initial: { opacity: 0, scale: 0.96, y: 14 },
+    animate: { opacity: 1, scale: 1, y: 0 },
+    exit: { opacity: 0, scale: 0.97, y: 8 },
   },
-  // Tab & view cross-fade with subtle directional motion blur
+  // Tab & view cross-fade
   tabBlurSwap: {
-    initial: { opacity: 0, y: 8, filter: 'blur(4px)' },
-    animate: { opacity: 1, y: 0, filter: 'blur(0px)' },
-    exit: { opacity: 0, y: -6, filter: 'blur(4px)' },
+    initial: { opacity: 0, y: 6 },
+    animate: { opacity: 1, y: 0 },
+    exit: { opacity: 0, y: -4 },
   },
-  // Staggered list items (Search results, Camera/Lens/Phone rows)
+  // Staggered list items
   listContainer: {
-    animate: { transition: { staggerChildren: 0.025, delayChildren: 0.03 } },
+    animate: { transition: { staggerChildren: 0.02, delayChildren: 0.02 } },
   },
   listItem: {
-    initial: { opacity: 0, y: 10, filter: 'blur(4px)' },
-    animate: { opacity: 1, y: 0, filter: 'blur(0px)' },
+    initial: { opacity: 0, y: 8 },
+    animate: { opacity: 1, y: 0 },
   },
 };

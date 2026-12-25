@@ -768,15 +768,16 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
                 transition={{ duration: 0.22 }}
                 onClick={() => onLayersOpenChange(false)}
                 aria-hidden="true"
-                className="fixed inset-0 bg-black/45"
+                className="fixed inset-0 bg-black/28 backdrop-blur-[10px]"
+                style={{ WebkitBackdropFilter: 'blur(10px)', willChange: 'opacity' }}
               />
               <motion.section
                 role="dialog"
                 aria-modal="true"
                 aria-label="Map Layers"
-                initial={{ y: '100%', opacity: 0.85 }}
-                animate={{ y: 0, opacity: 1 }}
-                exit={{ y: '100%', opacity: 0.85 }}
+                initial={{ y: '100%' }}
+                animate={{ y: 0 }}
+                exit={{ y: '100%' }}
                 transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.85 }}
                 drag="y"
                 dragConstraints={{ top: 0, bottom: 0 }}
@@ -790,6 +791,7 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
                 className="glass-solid relative z-10 flex w-full max-w-md flex-col gap-4 rounded-t-[24px] p-4 text-[14px] text-[var(--text-main)] md:rounded-[24px] max-h-[82dvh] overflow-y-auto overscroll-contain"
                 style={{
                   paddingBottom: 'max(20px, env(safe-area-inset-bottom))',
+                  willChange: 'transform',
                 }}
               >
               <div className="mx-auto h-1 w-10 rounded-full bg-[var(--text-muted)]/35 md:hidden" />
@@ -1026,13 +1028,18 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.2 }}
+                transition={{ duration: 0.22 }}
                 onClick={() => onTimeOpenChange(false)}
                 aria-hidden="true"
                 className={
                   isDesktop
                     ? 'fixed inset-0 pointer-events-auto bg-transparent'
-                    : 'fixed inset-0 bg-black/45'
+                    : 'fixed inset-0 bg-black/28 backdrop-blur-[10px]'
+                }
+                style={
+                  isDesktop
+                    ? undefined
+                    : { WebkitBackdropFilter: 'blur(10px)', willChange: 'opacity' }
                 }
               />
               <motion.section
@@ -1042,13 +1049,13 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
                 initial={
                   isDesktop
                     ? { opacity: 0, scale: 0.94, y: 12 }
-                    : { y: '100%', opacity: 0.85 }
+                    : { y: '100%' }
                 }
-                animate={isDesktop ? { opacity: 1, scale: 1, y: 0 } : { y: 0, opacity: 1 }}
+                animate={isDesktop ? { opacity: 1, scale: 1, y: 0 } : { y: 0 }}
                 exit={
                   isDesktop
                     ? { opacity: 0, scale: 0.94, y: 12 }
-                    : { y: '100%', opacity: 0.85 }
+                    : { y: '100%' }
                 }
                 transition={
                   isDesktop
@@ -1075,9 +1082,11 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
                         right: 'max(16px, env(safe-area-inset-right))',
                         bottom: '116px',
                         transformOrigin: 'bottom right',
+                        willChange: 'transform, opacity',
                       }
                     : {
                         paddingBottom: 'max(20px, env(safe-area-inset-bottom))',
+                        willChange: 'transform',
                       }
                 }
               >
@@ -1213,13 +1222,10 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
         document.body
       )}
 
-      {/* Live Gyroscope Status Banner (only when active or error) */}
+      {/* Desktop Live Gyroscope Status Banner (mobile shows status/errors directly on Gyro button) */}
       {(gyro.active || gyro.permissionError) && (
         <div
-          className="pointer-events-none absolute left-3 z-20 flex flex-col items-start gap-1.5 md:left-auto md:right-[72px]"
-          style={{
-            top: 'calc(max(12px, env(safe-area-inset-top)) + 136px)',
-          }}
+          className="pointer-events-none fixed right-[72px] z-20 hidden md:flex flex-col items-end gap-1.5 top-[calc(max(12px,env(safe-area-inset-top))+136px)]"
         >
           {gyro.permissionError ? (
             <div className="glass-pill pointer-events-auto max-w-[260px] rounded-2xl px-3 py-2 text-[11px] font-medium text-[var(--accent)]">
@@ -1449,40 +1455,111 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
         </motion.button>
       </div>
 
-      {/* Mobile Floating Time Button (outside Gears sheet, sits above peek header) */}
+      {/* Mobile Floating Gyro + Time Equal-Width Row (outside Gears sheet, 8px above peek header) */}
       <AnimatePresence>
         {!hideMobileTimePill && (
-          <motion.button
-            type="button"
+          <motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            onClick={() => onTimeOpenChange(!timeOpen)}
-            aria-expanded={timeOpen}
-            aria-label="Open observation time"
-            className={`fixed z-20 flex h-10 items-center justify-center gap-2 rounded-full px-3.5 font-mono-tabular text-[13px] font-semibold transition-colors active:scale-95 cursor-pointer md:hidden right-[max(12px,env(safe-area-inset-right))] bottom-[calc(max(14px,env(safe-area-inset-bottom))+122px)] ${
-              timeOpen
-                ? 'bg-[var(--accent)] text-white shadow-md'
-                : 'glass-pill text-[var(--text-main)] hover:brightness-[0.97]'
-            }`}
+            className="fixed z-20 grid grid-cols-2 gap-2 md:hidden left-[max(12px,env(safe-area-inset-left))] right-[max(12px,env(safe-area-inset-right))] bottom-[122px]"
           >
-            {isLiveTime ? (
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  timeOpen ? 'bg-white' : 'bg-[var(--accent)]'
-                }`}
-              />
-            ) : (
-              <Clock
-                className={`h-4 w-4 ${timeOpen ? 'text-white' : 'text-[var(--accent)]'}`}
-                strokeWidth={2}
-              />
-            )}
-            <span className="whitespace-nowrap">
-              {formatTimePillLabel(observationTime, isLiveTime)}
-            </span>
-          </motion.button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!gyro.active) {
+                  onToggleGyro();
+                } else {
+                  onToggleFreeze();
+                }
+              }}
+              aria-pressed={gyro.active && !gyro.frozen}
+              aria-label={
+                gyro.active && !gyro.frozen
+                  ? 'Pause live gyro'
+                  : 'Turn on and sync live gyro'
+              }
+              className={`flex h-11 w-full items-center justify-center overflow-hidden rounded-full px-3 font-mono-tabular text-[13px] font-semibold transition-colors duration-200 active:scale-[0.97] cursor-pointer ${
+                gyro.permissionError
+                  ? 'border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] shadow-sm'
+                  : gyro.active && !gyro.frozen
+                    ? 'bg-[var(--accent)] text-white shadow-md'
+                    : 'glass-pill text-[var(--text-main)] hover:brightness-[0.97]'
+              }`}
+            >
+              <AnimatePresence mode="wait" initial={false}>
+                {gyro.permissionError ? (
+                  <motion.span
+                    key={`err-${gyro.permissionError}`}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="flex items-center gap-1.5 truncate"
+                  >
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" />
+                    <span className="truncate">{gyro.permissionError}</span>
+                  </motion.span>
+                ) : gyro.active && !gyro.frozen ? (
+                  <motion.span
+                    key="gyro-live"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="flex items-center gap-2 whitespace-nowrap"
+                  >
+                    <span className="relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-white" />
+                    </span>
+                    <span>Live Gyro</span>
+                  </motion.span>
+                ) : (
+                  <motion.span
+                    key="gyro-paused"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="flex items-center gap-2 whitespace-nowrap"
+                  >
+                    <span className="h-2 w-2 rounded-full bg-[var(--text-muted)]/60" />
+                    <span>Gyro · Paused</span>
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onTimeOpenChange(!timeOpen)}
+              aria-expanded={timeOpen}
+              aria-label="Open observation time"
+              className={`flex h-11 w-full items-center justify-center gap-2 rounded-full px-3 font-mono-tabular text-[13px] font-semibold transition-colors duration-200 active:scale-[0.97] cursor-pointer ${
+                timeOpen
+                  ? 'bg-[var(--accent)] text-white shadow-md'
+                  : 'glass-pill text-[var(--text-main)] hover:brightness-[0.97]'
+              }`}
+            >
+              {isLiveTime ? (
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    timeOpen ? 'bg-white' : 'bg-[var(--accent)]'
+                  }`}
+                />
+              ) : (
+                <Clock
+                  className={`h-4 w-4 ${timeOpen ? 'text-white' : 'text-[var(--accent)]'}`}
+                  strokeWidth={2}
+                />
+              )}
+              <span className="whitespace-nowrap">
+                {formatTimePillLabel(observationTime, isLiveTime)}
+              </span>
+            </button>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>
