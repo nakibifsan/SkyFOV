@@ -896,6 +896,9 @@ export default function App() {
         kind={customModal?.kind ?? 'camera-or-phone'}
         initialMode={customModal?.initialMode}
         initialQuery={customModal?.initialQuery}
+        cameras={cameras}
+        phones={phones}
+        optics={optics}
         onClose={() => setCustomModal(null)}
         onAddCamera={handleAddCustomCamera}
         onAddPhone={handleAddCustomPhone}

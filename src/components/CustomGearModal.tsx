@@ -8,7 +8,7 @@ import {
   type OnlineOpticResult,
   type OnlinePhoneResult,
 } from '../utils/gearFetcher';
-import { isExactDeviceMatch, splitBrandAndModelSmart } from '../utils/gearMatcher';
+import { classifyDeviceMatches, isExactDeviceMatch, splitBrandAndModelSmart } from '../utils/gearMatcher';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -30,6 +30,9 @@ interface CustomGearModalProps {
   kind: CustomModalKind;
   initialMode?: 'camera' | 'phone';
   initialQuery?: string;
+  cameras?: CameraProfile[];
+  phones?: PhoneProfile[];
+  optics?: OpticProfile[];
   onClose: () => void;
   onAddCamera: (cam: CameraProfile) => void;
   onAddPhone: (phone: PhoneProfile) => void;
@@ -60,6 +63,9 @@ export function CustomGearModal({
   kind,
   initialMode = 'camera',
   initialQuery,
+  cameras = [],
+  phones = [],
+  optics = [],
   onClose,
   onAddCamera,
   onAddPhone,
@@ -218,6 +224,21 @@ export function CustomGearModal({
 
     try {
       if (kind === 'optic') {
+        const localRes = classifyDeviceMatches(
+          query,
+          optics.map((o) => ({ item: o, name: `${o.brand} ${o.model}`, brand: o.brand, model: o.model }))
+        );
+        if (localRes.exactMatches.length === 1 && localRes.status === 'exact') {
+          const o = localRes.exactMatches[0];
+          setOpticBrand(o.brand);
+          setOpticModel(o.model);
+          setOpticType(o.type);
+          setFocalLength(String(o.focalLengthMm));
+          setMaxAperture(String(o.maxAperture));
+          setFetchStatus({ type: 'ok', msg: `Filled from local database: "${o.brand} ${o.model}"` });
+          return;
+        }
+
         const res = await fetchOnlineOptics(query, { signal: controller.signal });
         if (myRequestId !== requestIdRef.current || controller.signal.aborted) return;
 
@@ -239,6 +260,27 @@ export function CustomGearModal({
           });
         }
       } else if (gearSubType === 'phone') {
+        const localRes = classifyDeviceMatches(
+          query,
+          phones.map((p) => ({ item: p, name: `${p.brand} ${p.model}`, brand: p.brand, model: p.model }))
+        );
+        if (localRes.exactMatches.length > 0 && localRes.query.brand) {
+          const matchedResults: OnlinePhoneResult[] = localRes.exactMatches.map((p) => ({
+            profile: p,
+            sourceTitle: `${p.brand} ${p.model}`,
+            sourceUrl: p.sourceUrl ?? '',
+          }));
+          setFetchedPhoneModules(matchedResults);
+          setBrand(matchedResults[0].profile.brand);
+          setModel(matchedResults[0].profile.model);
+          applyPhoneProfile(matchedResults[0].profile);
+          setFetchStatus({
+            type: 'ok',
+            msg: `Filled from local database: "${matchedResults[0].sourceTitle}" (${matchedResults.length} lens module${matchedResults.length > 1 ? 's' : ''})`,
+          });
+          return;
+        }
+
         const res = await fetchOnlinePhones(query, { signal: controller.signal });
         if (myRequestId !== requestIdRef.current || controller.signal.aborted) return;
 
@@ -275,6 +317,25 @@ export function CustomGearModal({
           });
         }
       } else {
+        const localRes = classifyDeviceMatches(
+          query,
+          cameras.map((c) => ({ item: c, name: `${c.brand} ${c.model}`, brand: c.brand, model: c.model }))
+        );
+        if (localRes.exactMatches.length === 1 && localRes.status === 'exact') {
+          const c = localRes.exactMatches[0];
+          setBrand(c.brand);
+          setModel(c.model);
+          setCategory(c.category);
+          setColorType(c.colorType);
+          setSensorW(String(c.sensorWidthMm));
+          setSensorH(String(c.sensorHeightMm));
+          setResX(String(c.resolutionX));
+          setResY(String(c.resolutionY));
+          setPixelPitch(String(c.pixelPitchUm));
+          setFetchStatus({ type: 'ok', msg: `Filled from local database: "${c.brand} ${c.model}"` });
+          return;
+        }
+
         const res = await fetchOnlineCameras(query, { signal: controller.signal });
         if (myRequestId !== requestIdRef.current || controller.signal.aborted) return;
 
