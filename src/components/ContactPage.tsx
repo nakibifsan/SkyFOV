@@ -90,22 +90,19 @@ function formatMoney(amount: number, currency: DonationCurrency): string {
 
 /**
  * Optional fire-and-forget webhook notifier so the user's personalized webhook
- * monitor can track feedback and donation events when CONTACT_INFO.webhookUrl is configured.
+ * monitor can track donation events when CONTACT_INFO.feedbackWebhookUrl is configured.
  */
 function sendWebhookEvent(event: string, payload: Record<string, unknown>): void {
-  const url = CONTACT_INFO.webhookUrl.trim();
+  const url = CONTACT_INFO.feedbackWebhookUrl.trim();
   if (!url) return;
   try {
-    void fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        app: APP_NAME,
-        event,
-        timestamp: new Date().toISOString(),
-        ...payload,
-      }),
-    }).catch(() => {
+    const formData = new FormData();
+    formData.append('form_name', `${APP_NAME} ${event}`);
+    formData.append('title', event);
+    formData.append('description', JSON.stringify({ app: APP_NAME, event, timestamp: new Date().toISOString(), ...payload }));
+    formData.append('source_url', typeof window !== 'undefined' ? window.location.href : '');
+    formData.append('_gotcha', '');
+    void fetch(url, { method: 'POST', body: formData }).catch(() => {
       // Never block user flow if webhook monitor is unreachable
     });
   } catch {
@@ -132,7 +129,8 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
   const [attachments, setAttachments] = useState<AttachedFile[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [formSubmitted, setFormSubmitted] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [formSuccessMsg, setFormSuccessMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const attachmentsRef = useRef<AttachedFile[]>([]);
 
@@ -407,9 +405,10 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
     return lines.join('\n');
   };
 
-  const handleFeedbackSubmit = (e: React.FormEvent) => {
+  const handleFeedbackSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setFormSuccessMsg(null);
 
     if (!title.trim()) {
       setFormError('Please enter a short title.');
@@ -424,19 +423,66 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
       return;
     }
 
-    sendWebhookEvent(feedbackKind === 'bug' ? 'bug_report' : 'feature_idea', {
-      name: name.trim() || 'Anonymous',
-      email: email.trim() || undefined,
-      title: title.trim(),
-      description: description.trim(),
-      attachments: attachments.map((a) => ({ name: a.file.name, size: a.file.size, type: a.file.type })),
-    });
+    const webhookUrl = CONTACT_INFO.feedbackWebhookUrl;
+    if (webhookUrl) {
+      setFormSubmitting(true);
+      try {
+        const formData = new FormData();
+        formData.append(
+          'form_name',
+          feedbackKind === 'bug' ? `${APP_NAME} Bug Report` : `${APP_NAME} Feature Idea`
+        );
+        formData.append('name', name.trim() || 'Anonymous');
+        if (email.trim()) formData.append('email', email.trim());
+        formData.append('title', title.trim());
+        formData.append('description', description.trim());
+        formData.append('source_url', window.location.href);
+        formData.append('_gotcha', '');
+
+        for (const att of attachments) {
+          formData.append('attachments', att.file, att.file.name);
+        }
+
+        const res = await fetch(webhookUrl, {
+          method: 'POST',
+          body: formData,
+        });
+
+        const data = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          message?: string;
+          submission_id?: string;
+          attachments_count?: number;
+        } | null;
+
+        if (!res.ok || data?.success === false) {
+          throw new Error(data?.message || `Server responded with ${res.status}`);
+        }
+
+        const attNote = attachments.length > 0 ? ` with ${attachments.length} file(s)` : '';
+        handleResetFeedback();
+        setFormSuccessMsg(`Sent directly to ${APP_NAME} Inbox${attNote}!`);
+      } catch (err) {
+        setFormError(
+          err instanceof Error
+            ? `Could not send to webhook: ${err.message}. You can retry or use GitHub Issue.`
+            : 'Could not send to webhook. You can retry or use GitHub Issue.'
+        );
+      } finally {
+        setFormSubmitting(false);
+      }
+      return;
+    }
 
     const prefix = feedbackKind === 'bug' ? '[Bug]' : '[Idea]';
     const subject = encodeURIComponent(`${prefix} ${APP_NAME}: ${title.trim()}`);
     const body = encodeURIComponent(buildReportBody());
     window.location.href = `mailto:${CONTACT_INFO.email}?subject=${subject}&body=${body}`;
-    setFormSubmitted(true);
+    setFormSuccessMsg(
+      `Draft opened in your email client${
+        attachments.length > 0 ? ' — remember to attach your selected file(s).' : '.'
+      }`
+    );
   };
 
   const handleOpenGithubIssue = () => {
@@ -465,7 +511,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
     setDescription('');
     setAttachments([]);
     setFormError(null);
-    setFormSubmitted(false);
+    setFormSuccessMsg(null);
   };
 
   const handleToggleCurrency = () => {
@@ -791,7 +837,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
                     type="button"
                     onClick={() => {
                       setFeedbackKind(id);
-                      setFormSubmitted(false);
+                      setFormSuccessMsg(null);
                     }}
                     className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors cursor-pointer ${
                       active
@@ -963,21 +1009,18 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
               </div>
             )}
 
-            {formSubmitted && (
+            {formSuccessMsg && (
               <div
                 role="status"
                 className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[12px] text-emerald-600 dark:text-emerald-400"
               >
-                <span>
-                  Draft opened in your email client
-                  {attachments.length > 0 ? ' — remember to attach your selected file(s).' : '.'}
-                </span>
+                <span>{formSuccessMsg}</span>
                 <button
                   type="button"
-                  onClick={handleResetFeedback}
+                  onClick={() => setFormSuccessMsg(null)}
                   className="shrink-0 font-semibold underline cursor-pointer"
                 >
-                  Clear
+                  Dismiss
                 </button>
               </div>
             )}
@@ -985,10 +1028,17 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
             <div className="mt-auto flex flex-wrap gap-2 pt-1">
               <button
                 type="submit"
-                className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-semibold text-white shadow-sm hover:brightness-105 cursor-pointer"
+                disabled={formSubmitting}
+                className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-semibold text-white shadow-sm hover:brightness-105 disabled:opacity-60 cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" strokeWidth={1.9} />
-                <span>{feedbackKind === 'bug' ? 'Send Bug Report' : 'Submit Idea'}</span>
+                <span>
+                  {formSubmitting
+                    ? 'Sending…'
+                    : feedbackKind === 'bug'
+                      ? 'Send Bug Report'
+                      : 'Submit Idea'}
+                </span>
               </button>
               <button
                 type="button"

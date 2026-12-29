@@ -16,10 +16,12 @@ export const CONTACT_INFO = {
   supportKoriUnitBdt: 100,
   defaultUsdToBdtRate: 122,
   /**
-   * Optional personalized webhook endpoint URL for monitoring bug reports,
-   * feature ideas, and donation checkout events. Leave empty to disable.
+   * SMS-to-Webhook public form endpoint (e.g. "https://your-server.com/forms/submit/YOUR_CHANNEL_KEY").
+   * Can also be set via VITE_FEEDBACK_WEBHOOK_URL in .env / hosting environment variables.
    */
-  webhookUrl: '',
+  feedbackWebhookUrl:
+    (import.meta.env.VITE_FEEDBACK_WEBHOOK_URL as string | undefined)?.trim() ||
+    'https://sms-to-webhook.onrender.com/forms/submit/skyfov',
   /**
    * Optional PayPal REST App Client ID from https://developer.paypal.com (starts with "A...").
    * When set, SkyFOV uses PayPal Smart Buttons to charge the EXACT chosen USD amount inline.
