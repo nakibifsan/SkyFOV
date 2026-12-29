@@ -1364,24 +1364,6 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
           </button>
         )}
 
-        {/* Live Gyroscope Point-to-Sky Toggle (desktop only; moved to Layers sheet on mobile) */}
-        <motion.button
-          type="button"
-          whileHover={{ scale: 1.04 }}
-          whileTap={{ scale: 0.91 }}
-          transition={SPRINGS.tactile}
-          onClick={onToggleGyro}
-          title={gyro.active ? 'Stop Live Gyroscope' : 'Point-to-Sky Live Gyroscope'}
-          aria-label="Toggle Live Gyroscope Point-to-Sky"
-          className={`hidden md:flex h-11 w-11 items-center justify-center rounded-full cursor-pointer ${
-            gyro.active
-              ? 'bg-[var(--accent)] text-white shadow-lg'
-              : 'glass-pill text-[var(--text-main)] hover:bg-[var(--bg-input)]'
-          }`}
-        >
-          <Smartphone className="h-4 w-4" strokeWidth={1.7} />
-        </motion.button>
-
         {gyro.active && (
           <div className="hidden md:flex flex-col gap-2">
             <button
