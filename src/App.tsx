@@ -11,6 +11,7 @@ import { TargetSearchBar } from './components/TargetSearchBar';
 import { GearSearchModal, type SearchModalKind } from './components/GearSearchModal';
 import { CustomGearModal, type CustomModalKind } from './components/CustomGearModal';
 import { UpdateDialog } from './components/UpdateDialog';
+import { ContactPage } from './components/ContactPage';
 import {
   checkForAppUpdate,
   dismissUpdateVersion,
@@ -40,6 +41,11 @@ const STORAGE_CUSTOM_OPTICS = 'skyfov_custom_optics_v1';
 const STORAGE_SETUP_1 = 'skyfov_setup1_v1';
 const STORAGE_SETUP_2 = 'skyfov_setup2_v1';
 const STORAGE_COMPARE_ENABLED = 'skyfov_compare_enabled_v1';
+
+function isContactRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.hash === '#/contact' || window.location.pathname === '/contact';
+}
 
 const DEFAULT_LOCATION = PRESET_LOCATIONS[7];
 
@@ -256,6 +262,30 @@ export default function App() {
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateCheckMessage, setUpdateCheckMessage] = useState<string | null>(null);
+  const [contactOpen, setContactOpen] = useState<boolean>(() => isContactRoute());
+
+  const navigateContact = useCallback((open: boolean) => {
+    setContactOpen(open);
+    if (typeof window === 'undefined') return;
+    if (open) {
+      if (window.location.hash !== '#/contact') {
+        window.history.pushState(null, '', '#/contact');
+      }
+    } else {
+      const targetPath = window.location.pathname === '/contact' ? '/' : window.location.pathname;
+      window.history.pushState(null, '', targetPath);
+    }
+  }, []);
+
+  useEffect(() => {
+    const syncRoute = () => setContactOpen(isContactRoute());
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', syncRoute);
+    return () => {
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', syncRoute);
+    };
+  }, []);
 
   const handleManualUpdateCheck = useCallback(async () => {
     if (!isAndroidApp || checkingUpdate) return;
@@ -648,6 +678,7 @@ export default function App() {
         checkingUpdate={checkingUpdate}
         updateCheckMessage={updateCheckMessage}
         onCheckForUpdates={handleManualUpdateCheck}
+        onOpenContact={() => navigateContact(true)}
       />
 
       {/* Top Floating Target Search Bar + Attached Results Panel */}
@@ -968,6 +999,12 @@ export default function App() {
           }}
         />
       )}
+
+      <AnimatePresence>
+        {contactOpen && (
+          <ContactPage onBack={() => navigateContact(false)} />
+        )}
+      </AnimatePresence>
     </div>
     </MotionConfig>
   );

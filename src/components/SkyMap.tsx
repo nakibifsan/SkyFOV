@@ -14,6 +14,7 @@ import {
   Grid,
   Loader2,
   Lock,
+  Mail,
   Minus,
   Moon,
   Plus,
@@ -77,6 +78,7 @@ interface SkyMapProps {
   checkingUpdate?: boolean;
   updateCheckMessage?: string | null;
   onCheckForUpdates?: () => void;
+  onOpenContact?: () => void;
 }
 
 function formatDateTimeLocalInput(date: Date): string {
@@ -149,6 +151,7 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
     checkingUpdate = false,
     updateCheckMessage = null,
     onCheckForUpdates,
+    onOpenContact,
   },
   ref
 ) {
@@ -1348,6 +1351,18 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
         >
           <Crosshair className="h-5 w-5" strokeWidth={1.8} />
         </button>
+
+        {onOpenContact && (
+          <button
+            type="button"
+            onClick={onOpenContact}
+            title="Contact, Bug Report & Donate"
+            aria-label="Contact, Bug Report & Donate"
+            className="glass-pill flex h-11 w-11 items-center justify-center rounded-full text-[var(--text-main)] transition-colors hover:bg-[var(--bg-input)] hover:text-[var(--accent)] cursor-pointer"
+          >
+            <Mail className="h-5 w-5" strokeWidth={1.8} />
+          </button>
+        )}
 
         {/* Live Gyroscope Point-to-Sky Toggle (desktop only; moved to Layers sheet on mobile) */}
         <motion.button
