@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Globe, Loader2, PlusCircle, Search, X } from 'lucide-react';
 import { resolveTargetWithSesame } from '../utils/sesameResolver';
 import {
@@ -9,6 +9,12 @@ import {
   type OnlineOpticResult,
   type OnlinePhoneResult,
 } from '../utils/gearFetcher';
+import {
+  classifyDeviceMatches,
+  isExactDeviceMatch,
+  parseDeviceName,
+  type MatchStatus,
+} from '../utils/gearMatcher';
 import { getMaxPossibleAltitudeDeg, isTargetVisibleFromLocation } from '../utils/ephemeris';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
 import { Button } from './ui/button';
@@ -42,6 +48,13 @@ interface GearSearchModalProps {
   onImportCamera?: (cam: CameraProfile) => void;
   onImportPhone?: (phone: PhoneProfile) => void;
   onImportOptic?: (optic: OpticProfile) => void;
+  onOpenManualEntry?: (prefillQuery: string) => void;
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === 'AbortError'
+    : err instanceof Error && err.name === 'AbortError';
 }
 
 export function GearSearchModal({
@@ -61,26 +74,56 @@ export function GearSearchModal({
   onImportCamera,
   onImportPhone,
   onImportOptic,
+  onOpenManualEntry,
 }: GearSearchModalProps) {
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState('All');
   const [showBelowHorizon, setShowBelowHorizon] = useState(false);
   const [onlineLoading, setOnlineLoading] = useState(false);
   const [onlineError, setOnlineError] = useState<string | null>(null);
-  const [onlineCameras, setOnlineCameras] = useState<OnlineCameraResult[]>([]);
-  const [onlinePhones, setOnlinePhones] = useState<OnlinePhoneResult[]>([]);
-  const [onlineOptics, setOnlineOptics] = useState<OnlineOpticResult[]>([]);
+  const [onlineStatus, setOnlineStatus] = useState<MatchStatus | null>(null);
+  const [onlineExactCameras, setOnlineExactCameras] = useState<OnlineCameraResult[]>([]);
+  const [onlineSuggestedCameras, setOnlineSuggestedCameras] = useState<OnlineCameraResult[]>([]);
+  const [onlineExactPhones, setOnlineExactPhones] = useState<OnlinePhoneResult[]>([]);
+  const [onlineSuggestedPhones, setOnlineSuggestedPhones] = useState<OnlinePhoneResult[]>([]);
+  const [onlineExactOptics, setOnlineExactOptics] = useState<OnlineOpticResult[]>([]);
+  const [onlineSuggestedOptics, setOnlineSuggestedOptics] = useState<OnlineOpticResult[]>([]);
 
-  // Reset search state cleanly whenever modal opens or switches kind
+  // Request cancellation / stale-response guards
+  const requestIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const cancelPendingFetch = () => {
+    requestIdRef.current += 1;
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setOnlineLoading(false);
+  };
+
+  const clearOnlineResults = () => {
+    setOnlineError(null);
+    setOnlineStatus(null);
+    setOnlineExactCameras([]);
+    setOnlineSuggestedCameras([]);
+    setOnlineExactPhones([]);
+    setOnlineSuggestedPhones([]);
+    setOnlineExactOptics([]);
+    setOnlineSuggestedOptics([]);
+  };
+
+  // Reset search state cleanly and abort any in-flight request whenever modal opens/closes or switches kind
   useEffect(() => {
+    cancelPendingFetch();
     if (open) {
       setQuery('');
       setChip('All');
-      setOnlineError(null);
-      setOnlineCameras([]);
-      setOnlinePhones([]);
-      setOnlineOptics([]);
+      clearOnlineResults();
     }
+    return () => {
+      cancelPendingFetch();
+    };
   }, [open, kind]);
 
   const chips = useMemo(() => {
@@ -96,36 +139,52 @@ export function GearSearchModal({
     return ['All', 'Messier', 'NGC', 'IC', 'Caldwell', 'Sharpless', 'Barnard'];
   }, [kind]);
 
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
+  const qLower = q.toLowerCase();
 
-  const filteredCameras = useMemo(() => {
-    if (kind !== 'camera') return [];
-    return cameras.filter((c) => {
+  const localCameraMatch = useMemo(() => {
+    if (kind !== 'camera') return { exact: [] as CameraProfile[], suggestions: [] as CameraProfile[] };
+    const pool = cameras.filter((c) => {
       if (chip === 'Custom' && !c.isCustom) return false;
       if (chip !== 'All' && chip !== 'Custom' && c.category !== chip) return false;
-      if (!q) return true;
-      return `${c.brand} ${c.model} ${c.category}`.toLowerCase().includes(q);
+      return true;
     });
+    if (!q) return { exact: pool, suggestions: [] };
+    const res = classifyDeviceMatches(
+      q,
+      pool.map((c) => ({ item: c, name: `${c.brand} ${c.model}`, brand: c.brand, model: c.model }))
+    );
+    return { exact: res.exactMatches, suggestions: res.suggestions };
   }, [kind, cameras, chip, q]);
 
-  const filteredPhones = useMemo(() => {
-    if (kind !== 'phone') return [];
-    return phones.filter((p) => {
+  const localPhoneMatch = useMemo(() => {
+    if (kind !== 'phone') return { exact: [] as PhoneProfile[], suggestions: [] as PhoneProfile[] };
+    const pool = phones.filter((p) => {
       if (chip === 'Custom' && !p.isCustom) return false;
       if (chip !== 'All' && chip !== 'Custom' && p.lensRole !== chip) return false;
-      if (!q) return true;
-      return `${p.brand} ${p.model} ${p.lensRole}`.toLowerCase().includes(q);
+      return true;
     });
+    if (!q) return { exact: pool, suggestions: [] };
+    const res = classifyDeviceMatches(
+      q,
+      pool.map((p) => ({ item: p, name: `${p.brand} ${p.model}`, brand: p.brand, model: p.model }))
+    );
+    return { exact: res.exactMatches, suggestions: res.suggestions };
   }, [kind, phones, chip, q]);
 
-  const filteredOptics = useMemo(() => {
-    if (kind !== 'optic') return [];
-    return optics.filter((o) => {
+  const localOpticMatch = useMemo(() => {
+    if (kind !== 'optic') return { exact: [] as OpticProfile[], suggestions: [] as OpticProfile[] };
+    const pool = optics.filter((o) => {
       if (chip === 'Custom' && !o.isCustom) return false;
       if (chip !== 'All' && chip !== 'Custom' && o.type !== chip) return false;
-      if (!q) return true;
-      return `${o.brand} ${o.model} ${o.type} ${o.focalLengthMm}mm`.toLowerCase().includes(q);
+      return true;
     });
+    if (!q) return { exact: pool, suggestions: [] };
+    const res = classifyDeviceMatches(
+      q,
+      pool.map((o) => ({ item: o, name: `${o.brand} ${o.model}`, brand: o.brand, model: o.model }))
+    );
+    return { exact: res.exactMatches, suggestions: res.suggestions };
   }, [kind, optics, chip, q]);
 
   const filteredTargets = useMemo(() => {
@@ -133,25 +192,38 @@ export function GearSearchModal({
     return targets.filter((t) => {
       if (!showBelowHorizon && !isTargetVisibleFromLocation(t, location)) return false;
       if (chip !== 'All' && t.catalog !== chip) return false;
-      if (!q) return true;
+      if (!qLower) return true;
       return `${t.name} ${t.commonName ?? ''} ${t.type} ${t.constellation ?? ''}`
         .toLowerCase()
-        .includes(q);
+        .includes(qLower);
     });
-  }, [kind, targets, chip, q, showBelowHorizon, location]);
+  }, [kind, targets, chip, qLower, showBelowHorizon, location]);
 
-  const handleOnlineFetch = async () => {
-    const trimmed = query.trim();
+  const handleQueryChange = (val: string) => {
+    // Cancel any stale in-flight request when the user edits the query
+    if (onlineLoading || onlineStatus !== null || onlineError !== null) {
+      cancelPendingFetch();
+      clearOnlineResults();
+    }
+    setQuery(val);
+  };
+
+  const handleOnlineFetch = async (overrideQuery?: string, expectedTitle?: string) => {
+    const trimmed = (overrideQuery ?? query).trim();
     if (!trimmed) return;
+
+    cancelPendingFetch();
+    const myRequestId = requestIdRef.current;
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setOnlineLoading(true);
-    setOnlineError(null);
-    setOnlineCameras([]);
-    setOnlinePhones([]);
-    setOnlineOptics([]);
+    clearOnlineResults();
 
     try {
       if (kind === 'target') {
         const resolved = await resolveTargetWithSesame(trimmed);
+        if (myRequestId !== requestIdRef.current || controller.signal.aborted) return;
         if (!resolved) {
           setOnlineError(`No object found in SIMBAD/Sesame for "${trimmed}"`);
         } else {
@@ -159,31 +231,86 @@ export function GearSearchModal({
           onClose();
         }
       } else if (kind === 'camera') {
-        const res = await fetchOnlineCameras(trimmed);
-        if (res.length === 0) {
-          setOnlineError(`No camera specs found online for "${trimmed}"`);
-        } else {
-          setOnlineCameras(res);
+        const res = await fetchOnlineCameras(trimmed, {
+          signal: controller.signal,
+          expectedTitle,
+        });
+        if (myRequestId !== requestIdRef.current || controller.signal.aborted) return;
+
+        setOnlineStatus(res.status);
+        setOnlineExactCameras(res.exactMatches);
+        setOnlineSuggestedCameras(res.suggestions);
+
+        const targetCheck = expectedTitle ?? trimmed;
+        if (
+          res.status === 'exact' &&
+          res.exactMatches.length === 1 &&
+          isExactDeviceMatch(targetCheck, res.exactMatches[0].sourceTitle)
+        ) {
+          const cam = res.exactMatches[0].profile;
+          onImportCamera?.(cam);
+          onSelectCamera(cam);
+          onClose();
+        } else if (res.status === 'not_found') {
+          setOnlineError(`Exact device not found for "${trimmed}".`);
         }
       } else if (kind === 'phone') {
-        const res = await fetchOnlinePhones(trimmed);
-        if (res.length === 0) {
-          setOnlineError(`No smartphone camera specs found online for "${trimmed}"`);
-        } else {
-          setOnlinePhones(res);
+        const res = await fetchOnlinePhones(trimmed, {
+          signal: controller.signal,
+          expectedTitle,
+        });
+        if (myRequestId !== requestIdRef.current || controller.signal.aborted) return;
+
+        setOnlineStatus(res.status);
+        setOnlineExactPhones(res.exactMatches);
+        setOnlineSuggestedPhones(res.suggestions);
+
+        const targetCheck = expectedTitle ?? trimmed;
+        if (
+          res.status === 'exact' &&
+          res.exactMatches.length === 1 &&
+          isExactDeviceMatch(targetCheck, res.exactMatches[0].sourceTitle)
+        ) {
+          const phone = res.exactMatches[0].profile;
+          onImportPhone?.(phone);
+          onSelectPhone(phone);
+          onClose();
+        } else if (res.status === 'not_found') {
+          setOnlineError(`Exact device not found for "${trimmed}".`);
         }
       } else if (kind === 'optic') {
-        const res = await fetchOnlineOptics(trimmed);
-        if (res.length === 0) {
-          setOnlineError(`No lens/telescope specs found online for "${trimmed}"`);
-        } else {
-          setOnlineOptics(res);
+        const res = await fetchOnlineOptics(trimmed, {
+          signal: controller.signal,
+          expectedTitle,
+        });
+        if (myRequestId !== requestIdRef.current || controller.signal.aborted) return;
+
+        setOnlineStatus(res.status);
+        setOnlineExactOptics(res.exactMatches);
+        setOnlineSuggestedOptics(res.suggestions);
+
+        const targetCheck = expectedTitle ?? trimmed;
+        if (
+          res.status === 'exact' &&
+          res.exactMatches.length === 1 &&
+          isExactDeviceMatch(targetCheck, res.exactMatches[0].sourceTitle)
+        ) {
+          const optic = res.exactMatches[0].profile;
+          onImportOptic?.(optic);
+          onSelectOptic(optic);
+          onClose();
+        } else if (res.status === 'not_found') {
+          setOnlineError(`Exact device not found for "${trimmed}".`);
         }
       }
     } catch (err) {
+      if (isAbortError(err) || myRequestId !== requestIdRef.current) return;
       setOnlineError(err instanceof Error ? err.message : 'Online lookup failed');
     } finally {
-      setOnlineLoading(false);
+      if (myRequestId === requestIdRef.current) {
+        abortRef.current = null;
+        setOnlineLoading(false);
+      }
     }
   };
 
@@ -198,6 +325,27 @@ export function GearSearchModal({
 
   const subtitle =
     kind === 'target' ? `Visible from ${location.name}` : undefined;
+
+  const queryMissingBrand = kind !== 'target' && q.length > 0 && !parseDeviceName(q).brand;
+
+  const hasLocalExact =
+    (kind === 'camera' && localCameraMatch.exact.length > 0) ||
+    (kind === 'phone' && localPhoneMatch.exact.length > 0) ||
+    (kind === 'optic' && localOpticMatch.exact.length > 0) ||
+    (kind === 'target' && filteredTargets.length > 0);
+
+  const hasLocalSuggestions =
+    (kind === 'camera' && localCameraMatch.suggestions.length > 0) ||
+    (kind === 'phone' && localPhoneMatch.suggestions.length > 0) ||
+    (kind === 'optic' && localOpticMatch.suggestions.length > 0);
+
+  const hasOnlineAny =
+    onlineExactCameras.length > 0 ||
+    onlineSuggestedCameras.length > 0 ||
+    onlineExactPhones.length > 0 ||
+    onlineSuggestedPhones.length > 0 ||
+    onlineExactOptics.length > 0 ||
+    onlineSuggestedOptics.length > 0;
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
@@ -221,27 +369,22 @@ export function GearSearchModal({
               autoFocus
               className="h-11 rounded-full border border-[var(--border)] bg-[var(--bg-input)] pl-10 pr-10 text-[14px] text-[var(--text-main)] placeholder:text-[var(--text-muted)] focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => handleQueryChange(e.target.value)}
               onKeyDown={(e) => {
-                const noLocal =
-                  (kind === 'target' && filteredTargets.length === 0) ||
-                  (kind === 'camera' && filteredCameras.length === 0) ||
-                  (kind === 'phone' && filteredPhones.length === 0) ||
-                  (kind === 'optic' && filteredOptics.length === 0);
-                if (e.key === 'Enter' && noLocal && query.trim()) {
+                if (e.key === 'Enter' && !hasLocalExact && query.trim()) {
                   handleOnlineFetch();
                 }
               }}
               placeholder={
                 kind === 'target'
                   ? 'M31, Orion, NGC 7000…'
-                  : 'Brand or model…'
+                  : 'Brand and model (e.g. Nikon Z9)…'
               }
             />
             {query && (
               <button
                 type="button"
-                onClick={() => setQuery('')}
+                onClick={() => handleQueryChange('')}
                 aria-label="Clear search"
                 className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--border)] hover:text-[var(--text-main)] cursor-pointer"
               >
@@ -254,7 +397,7 @@ export function GearSearchModal({
               type="button"
               variant="default"
               className="h-11 shrink-0 rounded-full px-4 text-[14px] font-semibold"
-              onClick={handleOnlineFetch}
+              onClick={() => handleOnlineFetch()}
               disabled={onlineLoading}
             >
               {onlineLoading ? (
@@ -299,15 +442,38 @@ export function GearSearchModal({
           )}
         </div>
 
+        {queryMissingBrand && !onlineError && (
+          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3.5 py-2 text-[12.5px] text-[var(--text-muted)]">
+            Brand missing — select a specific device below or include the brand (e.g. <strong className="text-[var(--text-main)]">Nikon {q}</strong> or <strong className="text-[var(--text-main)]">iQOO {q}</strong>).
+          </div>
+        )}
+
         {onlineError && (
-          <div className="rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--accent)]">
-            {onlineError}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--accent)]">
+            <span>{onlineError}</span>
+            {kind !== 'target' && onOpenManualEntry && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="rounded-full border-[var(--accent-border)] text-[var(--accent)]"
+                onClick={() => onOpenManualEntry(q)}
+              >
+                Manual Entry
+              </Button>
+            )}
+          </div>
+        )}
+
+        {onlineStatus === 'ambiguous' && (
+          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--text-main)]">
+            Multiple matches found — choose the exact device below:
           </div>
         )}
 
         <div className="astro-scroll flex-1 overflow-y-auto space-y-2 pr-0.5 max-h-[50dvh]">
           {kind === 'camera' &&
-            filteredCameras.map((c) => (
+            localCameraMatch.exact.map((c) => (
               <button
                 key={c.id}
                 type="button"
@@ -335,7 +501,7 @@ export function GearSearchModal({
             ))}
 
           {kind === 'phone' &&
-            filteredPhones.map((p) => (
+            localPhoneMatch.exact.map((p) => (
               <button
                 key={p.id}
                 type="button"
@@ -363,7 +529,7 @@ export function GearSearchModal({
             ))}
 
           {kind === 'optic' &&
-            filteredOptics.map((o) => (
+            localOpticMatch.exact.map((o) => (
               <button
                 key={o.id}
                 type="button"
@@ -441,42 +607,131 @@ export function GearSearchModal({
               );
             })}
 
-          {((kind === 'camera' && filteredCameras.length === 0 && onlineCameras.length === 0) ||
-            (kind === 'phone' && filteredPhones.length === 0 && onlinePhones.length === 0) ||
-            (kind === 'optic' && filteredOptics.length === 0 && onlineOptics.length === 0) ||
-            (kind === 'target' && filteredTargets.length === 0)) && (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-input)]/50 px-4 py-8 text-center">
+          {!hasLocalExact && !hasOnlineAny && (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-input)]/50 px-4 py-6 text-center">
               <p className="text-[14px] text-[var(--text-muted)]">
-                No matches in the local catalog
-                {query.trim() ? ` for "${query.trim()}"` : ''}.
+                {onlineStatus === 'not_found'
+                  ? `Exact device not found${q ? ` for "${q}"` : ''}.`
+                  : `No exact match in the local catalog${q ? ` for "${q}"` : ''}.`}
               </p>
-              {query.trim() && (
-                <Button
-                  type="button"
-                  variant="default"
-                  className="h-11 w-full max-w-sm gap-2 rounded-full text-[14px] font-semibold shadow-md"
-                  onClick={handleOnlineFetch}
-                  disabled={onlineLoading}
-                >
-                  {onlineLoading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Globe className="h-4 w-4" />
-                  )}
-                  <span>
-                    {onlineLoading
-                      ? 'Searching online…'
-                      : kind === 'target'
-                        ? `Search "${query.trim()}" online`
-                        : `Fetch "${query.trim()}" specs online`}
-                  </span>
-                </Button>
-              )}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {q && (
+                  <Button
+                    type="button"
+                    variant="default"
+                    className="h-10 gap-2 rounded-full px-5 text-[13px] font-semibold shadow-md"
+                    onClick={() => handleOnlineFetch()}
+                    disabled={onlineLoading}
+                  >
+                    {onlineLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Globe className="h-4 w-4" />
+                    )}
+                    <span>
+                      {onlineLoading
+                        ? 'Searching online…'
+                        : kind === 'target'
+                          ? `Search "${q}" online`
+                          : `Fetch "${q}" online`}
+                    </span>
+                  </Button>
+                )}
+                {kind !== 'target' && onOpenManualEntry && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-10 rounded-full px-4 text-[13px]"
+                    onClick={() => onOpenManualEntry(q)}
+                  >
+                    Manual Entry
+                  </Button>
+                )}
+              </div>
             </div>
           )}
 
+          {/* Local suggestions (different/neighbouring devices) */}
+          {hasLocalSuggestions && (
+            <div className="space-y-2 pt-1">
+              <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                Suggestions (different devices)
+              </p>
+              {kind === 'camera' &&
+                localCameraMatch.suggestions.map((c) => (
+                  <button
+                    key={`sug-${c.id}`}
+                    type="button"
+                    className="w-full text-left rounded-2xl border border-[var(--border)] bg-[var(--bg-card)]/70 p-3 transition-colors hover:border-[var(--border-strong)] cursor-pointer"
+                    onClick={() => {
+                      onSelectCamera(c);
+                      onClose();
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="text-[13.5px] font-semibold text-[var(--text-main)]">
+                        {c.brand} {c.model}
+                      </strong>
+                      <Badge variant="secondary">Suggestion</Badge>
+                      <Badge variant="secondary">{c.category}</Badge>
+                    </div>
+                    <div className="mt-1 font-mono-tabular text-[12px] text-[var(--text-muted)]">
+                      {c.sensorWidthMm}×{c.sensorHeightMm}mm · {c.pixelPitchUm}µm · {c.resolutionX}×{c.resolutionY}
+                    </div>
+                  </button>
+                ))}
+              {kind === 'phone' &&
+                localPhoneMatch.suggestions.map((p) => (
+                  <button
+                    key={`sug-${p.id}`}
+                    type="button"
+                    className="w-full text-left rounded-2xl border border-[var(--border)] bg-[var(--bg-card)]/70 p-3 transition-colors hover:border-[var(--border-strong)] cursor-pointer"
+                    onClick={() => {
+                      onSelectPhone(p);
+                      onClose();
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="text-[13.5px] font-semibold text-[var(--text-main)]">
+                        {p.brand} {p.model}
+                      </strong>
+                      <Badge variant="secondary">Suggestion</Badge>
+                      <Badge variant="secondary">{p.lensRole}</Badge>
+                    </div>
+                    <div className="mt-1 font-mono-tabular text-[12px] text-[var(--text-muted)]">
+                      {p.actualFocalLengthMm}mm ({p.equivFocalLengthMm}mm eq) · f/{p.maxAperture}
+                    </div>
+                  </button>
+                ))}
+              {kind === 'optic' &&
+                localOpticMatch.suggestions.map((o) => (
+                  <button
+                    key={`sug-${o.id}`}
+                    type="button"
+                    className="w-full text-left rounded-2xl border border-[var(--border)] bg-[var(--bg-card)]/70 p-3 transition-colors hover:border-[var(--border-strong)] cursor-pointer"
+                    onClick={() => {
+                      onSelectOptic(o);
+                      onClose();
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="text-[13.5px] font-semibold text-[var(--text-main)]">
+                        {o.brand} {o.model}
+                      </strong>
+                      <Badge variant="secondary">Suggestion</Badge>
+                      <Badge variant="secondary">{o.type}</Badge>
+                    </div>
+                    <div className="mt-1 font-mono-tabular text-[12px] text-[var(--text-muted)]">
+                      {o.minFocalMm && o.maxFocalMm ? `${o.minFocalMm}–${o.maxFocalMm}mm` : `${o.focalLengthMm}mm`} · f/{o.maxAperture}
+                    </div>
+                  </button>
+                ))}
+            </div>
+          )}
+
+          {/* Online Exact / Ambiguous Matches */}
           {kind === 'camera' &&
-            onlineCameras.map((item) => {
+            onlineExactCameras.map((item) => {
               const c = item.profile;
               return (
                 <button
@@ -491,10 +746,8 @@ export function GearSearchModal({
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <PlusCircle className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    <strong className="text-xs">
-                      {c.brand} {c.model}
-                    </strong>
-                    <Badge variant="accent">Fetched Online</Badge>
+                    <strong className="text-xs">{c.brand} {c.model}</strong>
+                    <Badge variant="accent">Matched Online</Badge>
                     <Badge variant="secondary">{c.category}</Badge>
                   </div>
                   <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
@@ -505,7 +758,7 @@ export function GearSearchModal({
             })}
 
           {kind === 'phone' &&
-            onlinePhones.map((item) => {
+            onlineExactPhones.map((item) => {
               const p = item.profile;
               return (
                 <button
@@ -520,10 +773,8 @@ export function GearSearchModal({
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <PlusCircle className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    <strong className="text-xs">
-                      {p.brand} {p.model}
-                    </strong>
-                    <Badge variant="accent">Fetched Online</Badge>
+                    <strong className="text-xs">{p.brand} {p.model}</strong>
+                    <Badge variant="accent">Matched Online</Badge>
                     <Badge variant="secondary">{p.lensRole}</Badge>
                   </div>
                   <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
@@ -534,7 +785,7 @@ export function GearSearchModal({
             })}
 
           {kind === 'optic' &&
-            onlineOptics.map((item) => {
+            onlineExactOptics.map((item) => {
               const o = item.profile;
               return (
                 <button
@@ -549,21 +800,102 @@ export function GearSearchModal({
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <PlusCircle className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    <strong className="text-xs">
-                      {o.brand} {o.model}
-                    </strong>
-                    <Badge variant="accent">Fetched Online</Badge>
+                    <strong className="text-xs">{o.brand} {o.model}</strong>
+                    <Badge variant="accent">Matched Online</Badge>
                     <Badge variant="secondary">{o.type}</Badge>
                   </div>
                   <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
-                    {o.minFocalMm && o.maxFocalMm
-                      ? `${o.minFocalMm}–${o.maxFocalMm}mm`
-                      : `${o.focalLengthMm}mm`}{' '}
-                    • f/{o.maxAperture} • Source: {item.sourceTitle}
+                    {o.minFocalMm && o.maxFocalMm ? `${o.minFocalMm}–${o.maxFocalMm}mm` : `${o.focalLengthMm}mm`} • f/{o.maxAperture} • Source: {item.sourceTitle}
                   </div>
                 </button>
               );
             })}
+
+          {/* Online Suggestions (clearly separated, never auto-applied) */}
+          {(onlineSuggestedCameras.length > 0 ||
+            onlineSuggestedPhones.length > 0 ||
+            onlineSuggestedOptics.length > 0) && (
+            <div className="space-y-2 pt-2">
+              <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                Online Suggestions (different devices)
+              </p>
+              {kind === 'camera' &&
+                onlineSuggestedCameras.map((item) => {
+                  const c = item.profile;
+                  return (
+                    <button
+                      key={`osug-${c.id}`}
+                      type="button"
+                      className="w-full text-left rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-2.5 hover:border-[var(--border-strong)] cursor-pointer"
+                      onClick={() => {
+                        onImportCamera?.(c);
+                        onSelectCamera(c);
+                        onClose();
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <strong className="text-xs">{c.brand} {c.model}</strong>
+                        <Badge variant="secondary">Suggestion</Badge>
+                        <Badge variant="secondary">{c.category}</Badge>
+                      </div>
+                      <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+                        {c.sensorWidthMm}×{c.sensorHeightMm}mm • {c.pixelPitchUm}µm • Source: {item.sourceTitle}
+                      </div>
+                    </button>
+                  );
+                })}
+              {kind === 'phone' &&
+                onlineSuggestedPhones.map((item) => {
+                  const p = item.profile;
+                  return (
+                    <button
+                      key={`osug-${p.id}`}
+                      type="button"
+                      className="w-full text-left rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-2.5 hover:border-[var(--border-strong)] cursor-pointer"
+                      onClick={() => {
+                        onImportPhone?.(p);
+                        onSelectPhone(p);
+                        onClose();
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <strong className="text-xs">{p.brand} {p.model}</strong>
+                        <Badge variant="secondary">Suggestion</Badge>
+                        <Badge variant="secondary">{p.lensRole}</Badge>
+                      </div>
+                      <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+                        {p.actualFocalLengthMm}mm ({p.equivFocalLengthMm}mm eq) • f/{p.maxAperture} • Source: {item.sourceTitle}
+                      </div>
+                    </button>
+                  );
+                })}
+              {kind === 'optic' &&
+                onlineSuggestedOptics.map((item) => {
+                  const o = item.profile;
+                  return (
+                    <button
+                      key={`osug-${o.id}`}
+                      type="button"
+                      className="w-full text-left rounded-lg border border-[var(--border)] bg-[var(--bg-card)] p-2.5 hover:border-[var(--border-strong)] cursor-pointer"
+                      onClick={() => {
+                        onImportOptic?.(o);
+                        onSelectOptic(o);
+                        onClose();
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <strong className="text-xs">{o.brand} {o.model}</strong>
+                        <Badge variant="secondary">Suggestion</Badge>
+                        <Badge variant="secondary">{o.type}</Badge>
+                      </div>
+                      <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+                        {o.minFocalMm && o.maxFocalMm ? `${o.minFocalMm}–${o.maxFocalMm}mm` : `${o.focalLengthMm}mm`} • f/{o.maxAperture} • Source: {item.sourceTitle}
+                      </div>
+                    </button>
+                  );
+                })}
+            </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>

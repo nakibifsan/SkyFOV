@@ -321,18 +321,38 @@ body,
   z-index: 1 !important;
 }
 
-/* Smooth Radix Select popup animation */
-@keyframes select-pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+/* Smooth dropdown popup open & close animations (170ms, opacity + translate + scale) */
+.select-content-animated {
+  transform-origin: top center;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.97);
+  transition:
+    opacity 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.select-content-animated[data-placement='top'] {
+  transform-origin: bottom center;
+  transform: translateY(4px) scale(0.97);
 }
 
 .select-content-animated[data-state='open'] {
-  animation: select-pop-in 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.select-content-animated[data-state='closed'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .select-content-animated,
+  .select-content-animated[data-placement='top'],
+  .select-content-animated[data-state='open'],
+  .select-content-animated[data-state='closed'] {
+    transition: none !important;
+    transform: none !important;
+  }
 }

@@ -6,6 +6,15 @@ import type {
   PhoneLensRole,
   PhoneProfile,
 } from '../types/astro';
+import {
+  buildNormalizedCacheKey,
+  classifyDeviceMatches,
+  isExactDeviceMatch,
+  parseDeviceName,
+  splitBrandAndModelSmart,
+  type GearKind,
+  type MatchStatus,
+} from './gearMatcher.ts';
 
 export interface OnlineCameraResult {
   profile: CameraProfile;
@@ -24,6 +33,181 @@ export interface OnlineOpticResult {
   sourceTitle: string;
   sourceUrl: string;
 }
+
+export type OnlineGearResult = OnlineCameraResult | OnlinePhoneResult | OnlineOpticResult;
+
+export interface GearFetchOptions {
+  signal?: AbortSignal;
+  /** When the user clicked a specific candidate from a list, validate strictly against this exact device name. */
+  expectedTitle?: string;
+}
+
+export interface GearFetchResponse<T extends OnlineGearResult> {
+  status: MatchStatus;
+  query: string;
+  normalizedKey: string;
+  exactMatches: T[];
+  suggestions: T[];
+  fromCache: boolean;
+}
+
+interface CacheEntry<T extends OnlineGearResult> {
+  key: string;
+  sourceTitle: string;
+  items: T[];
+  savedAt: number;
+}
+
+const CACHE_STORAGE_KEY = 'skyfov_gear_cache_v2';
+const LEGACY_CACHE_KEYS = ['skyfov_gear_cache_v1', 'skyfov_online_cache'];
+const CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+const memoryCache = new Map<string, CacheEntry<OnlineGearResult>>();
+
+function hasLocalStorage(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage !== null;
+  } catch {
+    return false;
+  }
+}
+
+function readCacheStore(): Record<string, CacheEntry<OnlineGearResult>> {
+  if (!hasLocalStorage()) return {};
+  try {
+    const raw = localStorage.getItem(CACHE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, CacheEntry<OnlineGearResult>>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCacheStore(store: Record<string, CacheEntry<OnlineGearResult>>): void {
+  if (!hasLocalStorage()) return;
+  try {
+    localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // Ignore quota or privacy-mode storage errors
+  }
+}
+
+/**
+ * Purges legacy caches and removes any entry whose stored sourceTitle
+ * does not strictly match the normalized cache key.
+ */
+export function purgeInvalidGearCache(): void {
+  for (const legacyKey of LEGACY_CACHE_KEYS) {
+    if (hasLocalStorage()) {
+      try {
+        localStorage.removeItem(legacyKey);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  // Validate in-memory cache
+  for (const [key, entry] of memoryCache.entries()) {
+    const valid = isCacheEntryValid(key, entry);
+    if (!valid) memoryCache.delete(key);
+  }
+
+  // Validate persistent cache
+  if (!hasLocalStorage()) return;
+  const store = readCacheStore();
+  let dirty = false;
+  for (const [key, entry] of Object.entries(store)) {
+    if (!isCacheEntryValid(key, entry)) {
+      delete store[key];
+      dirty = true;
+    }
+  }
+  if (dirty) writeCacheStore(store);
+}
+
+function isCacheEntryValid(key: string, entry: CacheEntry<OnlineGearResult> | undefined): boolean {
+  if (!entry || entry.key !== key || !Array.isArray(entry.items) || entry.items.length === 0) {
+    return false;
+  }
+  if (Date.now() - entry.savedAt > CACHE_TTL_MS) return false;
+
+  const parts = key.split(':');
+  if (parts.length !== 3) return false;
+  const [, brand, modelSlug] = parts;
+  if (!brand || brand === 'unknown' || !modelSlug) return false;
+
+  const reconstructedQuery = `${brand} ${modelSlug.replace(/-/g, ' ')}`;
+  // Every cached item MUST pass strict identity validation against the cache key
+  return entry.items.every((item) => isExactDeviceMatch(reconstructedQuery, item.sourceTitle));
+}
+
+function getCachedExact<T extends OnlineGearResult>(
+  key: string,
+  query: string
+): T[] | null {
+  let entry = memoryCache.get(key) as CacheEntry<T> | undefined;
+  if (!entry && hasLocalStorage()) {
+    const store = readCacheStore();
+    entry = store[key] as CacheEntry<T> | undefined;
+    if (entry) memoryCache.set(key, entry);
+  }
+
+  if (!entry) return null;
+
+  if (!isCacheEntryValid(key, entry) || !entry.items.every((item) => isExactDeviceMatch(query, item.sourceTitle))) {
+    // Reject and evict wrongly cached entry immediately
+    memoryCache.delete(key);
+    if (hasLocalStorage()) {
+      const store = readCacheStore();
+      delete store[key];
+      writeCacheStore(store);
+    }
+    return null;
+  }
+
+  return entry.items;
+}
+
+function setCachedExact<T extends OnlineGearResult>(
+  key: string,
+  query: string,
+  items: T[]
+): void {
+  if (items.length === 0) return;
+  const sourceTitle = items[0].sourceTitle;
+  // Never cache unless every item strictly matches the normalized device ID and query
+  if (!items.every((item) => isExactDeviceMatch(query, item.sourceTitle))) return;
+
+  const entry: CacheEntry<T> = {
+    key,
+    sourceTitle,
+    items,
+    savedAt: Date.now(),
+  };
+  memoryCache.set(key, entry);
+  if (hasLocalStorage()) {
+    const store = readCacheStore();
+    store[key] = entry;
+    writeCacheStore(store);
+  }
+}
+
+export function clearGearCacheForTesting(): void {
+  memoryCache.clear();
+  if (hasLocalStorage()) {
+    try {
+      localStorage.removeItem(CACHE_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+// Run cleanup eagerly on module load
+purgeInvalidGearCache();
 
 const SENSOR_FORMAT_DIMENSIONS: Array<{ pattern: RegExp; w: number; h: number; category: CameraCategory }> = [
   { pattern: /medium\s*format|43\.8|44\s*[x×]\s*33/i, w: 43.8, h: 32.9, category: 'Medium Format' },
@@ -94,54 +278,6 @@ export function extractInfoboxFields(wikitext: string): Record<string, string> {
   return fields;
 }
 
-function splitBrandAndModel(title: string): { brand: string; model: string } {
-  const clean = title.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
-  const knownBrands = [
-    'Canon',
-    'Nikon',
-    'Sony',
-    'Fujifilm',
-    'OM System',
-    'Olympus',
-    'Panasonic',
-    'Leica',
-    'Hasselblad',
-    'Pentax',
-    'Sigma',
-    'Tamron',
-    'Samyang',
-    'Rokinon',
-    'Laowa',
-    'Viltrox',
-    'Zeiss',
-    'Apple',
-    'Samsung',
-    'Google',
-    'Xiaomi',
-    'Vivo',
-    'OPPO',
-    'OnePlus',
-    'Huawei',
-    'Honor',
-    'ZWO',
-    'Celestron',
-    'Meade',
-    'Sky-Watcher',
-    'Takahashi',
-    'William Optics',
-  ];
-  for (const b of knownBrands) {
-    if (clean.toLowerCase().startsWith(b.toLowerCase() + ' ')) {
-      return { brand: b, model: clean.slice(b.length).trim() };
-    }
-  }
-  const parts = clean.split(/\s+/);
-  if (parts.length >= 2) {
-    return { brand: parts[0], model: parts.slice(1).join(' ') };
-  }
-  return { brand: 'Custom', model: clean };
-}
-
 export function parseCameraFromWikitext(
   title: string,
   wikitext: string
@@ -157,7 +293,6 @@ export function parseCameraFromWikitext(
   let sensorHeightMm = 0;
   let category: CameraCategory = 'APS-C';
 
-  // Try explicit "W x H mm"
   const dimMatch = sensorRaw.match(/(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*mm/i);
   if (dimMatch) {
     sensorWidthMm = Number.parseFloat(dimMatch[1]);
@@ -197,11 +332,11 @@ export function parseCameraFromWikitext(
   }
 
   const pixelPitchUm = Number(((sensorWidthMm * 1000) / resolutionX).toFixed(2));
-  const { brand, model } = splitBrandAndModel(title);
+  const { brand, model } = splitBrandAndModelSmart(title);
 
   return {
     id: `online-cam-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-    brand,
+    brand: brand || 'Unknown',
     model,
     category,
     sensorWidthMm,
@@ -222,7 +357,7 @@ export function parsePhonesFromWikitext(
   const camText = fields.rear_camera || fields.camera || '';
   if (!camText) return [];
 
-  const { brand, model } = splitBrandAndModel(title);
+  const { brand, model } = splitBrandAndModelSmart(title);
   const lines = camText
     .split(/\n|;/)
     .map((l) => l.trim())
@@ -263,7 +398,6 @@ export function parsePhonesFromWikitext(
             ? 75
             : 24;
 
-    // 35mm diagonal = 43.27mm; actualFocal = equiv * (sensorDiag / 43.27)
     const sensorDiag = Math.hypot(sensorW, sensorH);
     const actualFocalLengthMm = Number(
       ((equivFocalLengthMm * sensorDiag) / 43.27).toFixed(2)
@@ -276,7 +410,7 @@ export function parsePhonesFromWikitext(
 
     results.push({
       id: `online-phone-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${i}`,
-      brand,
+      brand: brand || 'Unknown',
       model,
       lensRole,
       sensorWidthMm: sensorW,
@@ -304,7 +438,6 @@ export function parseOpticFromWikitext(
   const diamRaw = fields.diameter || fields.aperture_diameter || '';
   const combined = `${title} ${flRaw} ${apRaw} ${diamRaw} ${fields.type || ''}`;
 
-  // Try focal length from infobox or title (e.g., "70-200mm", "135mm", "400 mm")
   const zoomMatch = (flRaw || title).match(/(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*mm/i);
   const primeMatch = (flRaw || title).match(/(\d+(?:\.\d+)?)\s*mm/i);
 
@@ -343,11 +476,11 @@ export function parseOpticFromWikitext(
   else if (/newtonian|reflector|dobson/i.test(combined)) type = 'Reflector / Newt';
   else if (/astrograph|petzval|rasa/i.test(combined)) type = 'Astrograph';
 
-  const { brand, model } = splitBrandAndModel(title);
+  const { brand, model } = splitBrandAndModelSmart(title);
 
   return {
     id: `online-optic-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-    brand,
+    brand: brand || 'Unknown',
     model,
     type,
     focalLengthMm,
@@ -358,23 +491,62 @@ export function parseOpticFromWikitext(
   };
 }
 
-async function fetchWikipediaPages(searchQuery: string): Promise<Array<{ title: string; wikitext: string; url: string }>> {
+interface WikiPage {
+  pageid: number;
+  title: string;
+  wikitext: string;
+  url: string;
+}
+
+async function fetchWikipediaPages(
+  deviceQuery: string,
+  suffix: string,
+  signal?: AbortSignal
+): Promise<WikiPage[]> {
+  const pageIds = new Set<number>();
+
+  // 1. Exact title lookup (handles redirects cleanly without losing exact pages to unrelated search hits)
+  const titleUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(
+    deviceQuery
+  )}&redirects=1&format=json&origin=*`;
+
+  // 2. Full-text search for candidates / disambiguations / missing-brand queries
+  const searchTerm = suffix ? `${deviceQuery} ${suffix}` : deviceQuery;
   const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-    searchQuery
-  )}&srlimit=4&format=json&origin=*`;
-  const searchRes = await fetch(searchUrl);
+    searchTerm
+  )}&srlimit=6&format=json&origin=*`;
+
+  const [titleRes, searchRes] = await Promise.all([
+    fetch(titleUrl, { signal }),
+    fetch(searchUrl, { signal }),
+  ]);
+
+  if (titleRes.ok) {
+    const titleJson = (await titleRes.json()) as {
+      query?: { pages?: Record<string, { pageid?: number; missing?: string }> };
+    };
+    for (const p of Object.values(titleJson.query?.pages ?? {})) {
+      if (p.pageid && p.pageid > 0 && p.missing === undefined) {
+        pageIds.add(p.pageid);
+      }
+    }
+  }
+
   if (!searchRes.ok) {
     throw new Error(`Wikipedia search failed (${searchRes.status})`);
   }
   const searchJson = (await searchRes.json()) as {
     query?: { search?: Array<{ pageid: number; title: string }> };
   };
-  const hits = searchJson.query?.search ?? [];
-  if (hits.length === 0) return [];
+  for (const hit of searchJson.query?.search ?? []) {
+    if (hit.pageid > 0) pageIds.add(hit.pageid);
+  }
 
-  const pageIds = hits.map((h) => h.pageid).join('|');
-  const contentUrl = `https://en.wikipedia.org/w/api.php?action=query&pageids=${pageIds}&prop=revisions&rvprop=content&rvslots=main&format=json&origin=*`;
-  const contentRes = await fetch(contentUrl);
+  if (pageIds.size === 0) return [];
+
+  const idsParam = Array.from(pageIds).slice(0, 8).join('|');
+  const contentUrl = `https://en.wikipedia.org/w/api.php?action=query&pageids=${idsParam}&prop=revisions&rvprop=content&rvslots=main&format=json&origin=*`;
+  const contentRes = await fetch(contentUrl, { signal });
   if (!contentRes.ok) {
     throw new Error(`Wikipedia fetch failed (${contentRes.status})`);
   }
@@ -383,6 +555,7 @@ async function fetchWikipediaPages(searchQuery: string): Promise<Array<{ title: 
       pages?: Record<
         string,
         {
+          pageid: number;
           title: string;
           revisions?: Array<{ slots?: { main?: { '*'?: string } } }>;
         }
@@ -393,6 +566,7 @@ async function fetchWikipediaPages(searchQuery: string): Promise<Array<{ title: 
   const pages = Object.values(contentJson.query?.pages ?? {});
   return pages
     .map((p) => ({
+      pageid: p.pageid,
       title: p.title,
       wikitext: p.revisions?.[0]?.slots?.main?.['*'] ?? '',
       url: `https://en.wikipedia.org/wiki/${encodeURIComponent(p.title.replace(/ /g, '_'))}`,
@@ -400,8 +574,81 @@ async function fetchWikipediaPages(searchQuery: string): Promise<Array<{ title: 
     .filter((p) => p.wikitext.length > 0);
 }
 
-export async function fetchOnlineCameras(query: string): Promise<OnlineCameraResult[]> {
-  const pages = await fetchWikipediaPages(`${query} camera`);
+function validateAndClassify<T extends OnlineGearResult>(
+  kind: GearKind,
+  query: string,
+  items: T[],
+  expectedTitle?: string
+): GearFetchResponse<T> {
+  const targetQuery = expectedTitle?.trim() || query.trim();
+  const normalizedKey = buildNormalizedCacheKey(kind, targetQuery);
+
+  const classified = classifyDeviceMatches(
+    targetQuery,
+    items.map((item) => ({
+      item,
+      name: item.sourceTitle,
+    }))
+  );
+
+  // Double-check every exact match in code against brand + model + variant tokens
+  const parsedQuery = parseDeviceName(targetQuery);
+  const verifiedExact = parsedQuery.brand
+    ? classified.exactMatches.filter((item) => isExactDeviceMatch(targetQuery, item.sourceTitle))
+    : classified.exactMatches;
+
+  // Group multi-lens phone modules of the SAME sourceTitle as 1 distinct device
+  const uniqueExactTitles = new Set(verifiedExact.map((i) => i.sourceTitle));
+
+  let status: MatchStatus = 'not_found';
+  if (!parsedQuery.brand && verifiedExact.length > 0) {
+    status = 'ambiguous';
+  } else if (uniqueExactTitles.size === 1) {
+    status = 'exact';
+  } else if (uniqueExactTitles.size > 1) {
+    status = 'ambiguous';
+  } else {
+    status = 'not_found';
+  }
+
+  // Only cache strictly verified exact single-device matches with a known brand
+  if (status === 'exact' && parsedQuery.brand && verifiedExact.length > 0) {
+    setCachedExact(normalizedKey, targetQuery, verifiedExact);
+  }
+
+  return {
+    status,
+    query: query.trim(),
+    normalizedKey,
+    exactMatches: verifiedExact,
+    suggestions: classified.suggestions,
+    fromCache: false,
+  };
+}
+
+export async function fetchOnlineCameras(
+  query: string,
+  options: GearFetchOptions = {}
+): Promise<GearFetchResponse<OnlineCameraResult>> {
+  const trimmed = (options.expectedTitle ?? query).trim();
+  const normalizedKey = buildNormalizedCacheKey('camera', trimmed);
+  const parsed = parseDeviceName(trimmed);
+
+  if (parsed.brand) {
+    const cached = getCachedExact<OnlineCameraResult>(normalizedKey, trimmed);
+    if (cached) {
+      return {
+        status: 'exact',
+        query: query.trim(),
+        normalizedKey,
+        exactMatches: cached,
+        suggestions: [],
+        fromCache: true,
+      };
+    }
+  }
+
+  const pages = await fetchWikipediaPages(trimmed, 'camera', options.signal);
   const results: OnlineCameraResult[] = [];
   for (const page of pages) {
     const profile = parseCameraFromWikitext(page.title, page.wikitext);
@@ -409,11 +656,32 @@ export async function fetchOnlineCameras(query: string): Promise<OnlineCameraRes
       results.push({ profile, sourceTitle: page.title, sourceUrl: page.url });
     }
   }
-  return results;
+  return validateAndClassify('camera', query, results, options.expectedTitle);
 }
 
-export async function fetchOnlinePhones(query: string): Promise<OnlinePhoneResult[]> {
-  const pages = await fetchWikipediaPages(`${query} smartphone`);
+export async function fetchOnlinePhones(
+  query: string,
+  options: GearFetchOptions = {}
+): Promise<GearFetchResponse<OnlinePhoneResult>> {
+  const trimmed = (options.expectedTitle ?? query).trim();
+  const normalizedKey = buildNormalizedCacheKey('phone', trimmed);
+  const parsed = parseDeviceName(trimmed);
+
+  if (parsed.brand) {
+    const cached = getCachedExact<OnlinePhoneResult>(normalizedKey, trimmed);
+    if (cached) {
+      return {
+        status: 'exact',
+        query: query.trim(),
+        normalizedKey,
+        exactMatches: cached,
+        suggestions: [],
+        fromCache: true,
+      };
+    }
+  }
+
+  const pages = await fetchWikipediaPages(trimmed, 'smartphone', options.signal);
   const results: OnlinePhoneResult[] = [];
   for (const page of pages) {
     const profiles = parsePhonesFromWikitext(page.title, page.wikitext);
@@ -421,11 +689,32 @@ export async function fetchOnlinePhones(query: string): Promise<OnlinePhoneResul
       results.push({ profile, sourceTitle: page.title, sourceUrl: page.url });
     }
   }
-  return results;
+  return validateAndClassify('phone', query, results, options.expectedTitle);
 }
 
-export async function fetchOnlineOptics(query: string): Promise<OnlineOpticResult[]> {
-  const pages = await fetchWikipediaPages(`${query} lens OR telescope`);
+export async function fetchOnlineOptics(
+  query: string,
+  options: GearFetchOptions = {}
+): Promise<GearFetchResponse<OnlineOpticResult>> {
+  const trimmed = (options.expectedTitle ?? query).trim();
+  const normalizedKey = buildNormalizedCacheKey('optic', trimmed);
+  const parsed = parseDeviceName(trimmed);
+
+  if (parsed.brand) {
+    const cached = getCachedExact<OnlineOpticResult>(normalizedKey, trimmed);
+    if (cached) {
+      return {
+        status: 'exact',
+        query: query.trim(),
+        normalizedKey,
+        exactMatches: cached,
+        suggestions: [],
+        fromCache: true,
+      };
+    }
+  }
+
+  const pages = await fetchWikipediaPages(trimmed, 'lens OR telescope', options.signal);
   const results: OnlineOpticResult[] = [];
   for (const page of pages) {
     const profile = parseOpticFromWikitext(page.title, page.wikitext);
@@ -433,5 +722,5 @@ export async function fetchOnlineOptics(query: string): Promise<OnlineOpticResul
       results.push({ profile, sourceTitle: page.title, sourceUrl: page.url });
     }
   }
-  return results;
+  return validateAndClassify('optic', query, results, options.expectedTitle);
 }

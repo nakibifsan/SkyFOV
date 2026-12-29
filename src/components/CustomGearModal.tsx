@@ -1,11 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Globe, Loader2, Sparkles } from 'lucide-react';
 import {
   fetchOnlineCameras,
   fetchOnlineOptics,
   fetchOnlinePhones,
+  type OnlineCameraResult,
+  type OnlineOpticResult,
   type OnlinePhoneResult,
 } from '../utils/gearFetcher';
+import { isExactDeviceMatch, splitBrandAndModelSmart } from '../utils/gearMatcher';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -26,6 +29,7 @@ interface CustomGearModalProps {
   open: boolean;
   kind: CustomModalKind;
   initialMode?: 'camera' | 'phone';
+  initialQuery?: string;
   onClose: () => void;
   onAddCamera: (cam: CameraProfile) => void;
   onAddPhone: (phone: PhoneProfile) => void;
@@ -45,10 +49,17 @@ const SENSOR_PRESETS: Record<string, { w: number; h: number }> = {
 const selectClass =
   'flex h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-main)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]';
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === 'AbortError'
+    : err instanceof Error && err.name === 'AbortError';
+}
+
 export function CustomGearModal({
   open,
   kind,
   initialMode = 'camera',
+  initialQuery,
   onClose,
   onAddCamera,
   onAddPhone,
@@ -56,8 +67,11 @@ export function CustomGearModal({
 }: CustomGearModalProps) {
   const [gearSubType, setGearSubType] = useState<'camera' | 'phone'>(initialMode);
   const [fetching, setFetching] = useState(false);
-  const [fetchStatus, setFetchStatus] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+  const [fetchStatus, setFetchStatus] = useState<{ type: 'ok' | 'err' | 'warn'; msg: string } | null>(null);
   const [fetchedPhoneModules, setFetchedPhoneModules] = useState<OnlinePhoneResult[]>([]);
+  const [cameraCandidates, setCameraCandidates] = useState<OnlineCameraResult[]>([]);
+  const [phoneCandidates, setPhoneCandidates] = useState<OnlinePhoneResult[]>([]);
+  const [opticCandidates, setOpticCandidates] = useState<OnlineOpticResult[]>([]);
 
   const [brand, setBrand] = useState('');
   const [model, setModel] = useState('');
@@ -80,19 +94,74 @@ export function CustomGearModal({
   const [focalLength, setFocalLength] = useState('400');
   const [maxAperture, setMaxAperture] = useState('5.6');
 
+  const requestIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const cancelPendingFetch = () => {
+    requestIdRef.current += 1;
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setFetching(false);
+  };
+
+  const clearCandidates = () => {
+    setFetchedPhoneModules([]);
+    setCameraCandidates([]);
+    setPhoneCandidates([]);
+    setOpticCandidates([]);
+  };
+
   useEffect(() => {
+    cancelPendingFetch();
     if (open) {
       setGearSubType(initialMode);
       setFetchStatus(null);
-      setFetchedPhoneModules([]);
+      clearCandidates();
+      if (initialQuery?.trim()) {
+        const split = splitBrandAndModelSmart(initialQuery.trim());
+        if (kind === 'optic') {
+          setOpticBrand(split.brand);
+          setOpticModel(split.model);
+        } else {
+          setBrand(split.brand);
+          setModel(split.model);
+        }
+      }
     }
-  }, [open, initialMode]);
+    return () => {
+      cancelPendingFetch();
+    };
+  }, [open, initialMode, initialQuery, kind]);
 
   const applySensorPreset = (key: string) => {
     const p = SENSOR_PRESETS[key];
     if (!p) return;
     setSensorW(String(p.w));
     setSensorH(String(p.h));
+  };
+
+  const applyCameraResult = (item: OnlineCameraResult, queryToCheck?: string) => {
+    if (queryToCheck && !isExactDeviceMatch(queryToCheck, item.sourceTitle)) {
+      setFetchStatus({
+        type: 'err',
+        msg: `Rejected mismatched result "${item.sourceTitle}" for "${queryToCheck}".`,
+      });
+      return;
+    }
+    const best = item.profile;
+    setBrand(best.brand);
+    setModel(best.model);
+    setCategory(best.category);
+    setColorType(best.colorType);
+    setSensorW(String(best.sensorWidthMm));
+    setSensorH(String(best.sensorHeightMm));
+    setResX(String(best.resolutionX));
+    setResY(String(best.resolutionY));
+    setPixelPitch(String(best.pixelPitchUm));
+    setCameraCandidates([]);
+    setFetchStatus({ type: 'ok', msg: `Auto-filled from exact match "${item.sourceTitle}"` });
   };
 
   const applyPhoneProfile = (p: PhoneProfile) => {
@@ -109,6 +178,24 @@ export function CustomGearModal({
     setPhoneAperture(String(p.maxAperture));
   };
 
+  const applyOpticResult = (item: OnlineOpticResult, queryToCheck?: string) => {
+    if (queryToCheck && !isExactDeviceMatch(queryToCheck, item.sourceTitle)) {
+      setFetchStatus({
+        type: 'err',
+        msg: `Rejected mismatched result "${item.sourceTitle}" for "${queryToCheck}".`,
+      });
+      return;
+    }
+    const best = item.profile;
+    setOpticBrand(best.brand);
+    setOpticModel(best.model);
+    setOpticType(best.type);
+    setFocalLength(String(best.focalLengthMm));
+    setMaxAperture(String(best.maxAperture));
+    setOpticCandidates([]);
+    setFetchStatus({ type: 'ok', msg: `Auto-filled from exact match "${item.sourceTitle}"` });
+  };
+
   const handleFetchOnlineSpecs = async () => {
     const query =
       kind === 'optic'
@@ -116,65 +203,110 @@ export function CustomGearModal({
         : `${brand} ${model}`.trim();
 
     if (!query) {
-      setFetchStatus({ type: 'err', msg: 'Enter a brand or model name first.' });
+      setFetchStatus({ type: 'err', msg: 'Enter a brand and model name first.' });
       return;
     }
 
+    cancelPendingFetch();
+    const myRequestId = requestIdRef.current;
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setFetching(true);
     setFetchStatus(null);
-    setFetchedPhoneModules([]);
+    clearCandidates();
 
     try {
       if (kind === 'optic') {
-        const results = await fetchOnlineOptics(query);
-        if (results.length === 0) {
-          setFetchStatus({ type: 'err', msg: `No online specs found for "${query}".` });
+        const res = await fetchOnlineOptics(query, { signal: controller.signal });
+        if (myRequestId !== requestIdRef.current || controller.signal.aborted) return;
+
+        if (res.status === 'exact' && res.exactMatches.length === 1) {
+          applyOpticResult(res.exactMatches[0], query);
+        } else if (res.status === 'ambiguous' && res.exactMatches.length > 0) {
+          setOpticCandidates(res.exactMatches);
+          setFetchStatus({
+            type: 'warn',
+            msg: 'Multiple matches found — choose the exact lens/telescope below.',
+          });
         } else {
-          const best = results[0].profile;
-          if (!opticBrand.trim()) setOpticBrand(best.brand);
-          if (!opticModel.trim()) setOpticModel(best.model);
-          setOpticType(best.type);
-          setFocalLength(String(best.focalLengthMm));
-          setMaxAperture(String(best.maxAperture));
-          setFetchStatus({ type: 'ok', msg: `Auto-filled from "${results[0].sourceTitle}"` });
+          setOpticCandidates(res.suggestions);
+          setFetchStatus({
+            type: 'err',
+            msg: `Exact device not found for "${query}". Enter specs manually below${
+              res.suggestions.length > 0 ? ' or pick a suggestion.' : '.'
+            }`,
+          });
         }
       } else if (gearSubType === 'phone') {
-        const results = await fetchOnlinePhones(query);
-        if (results.length === 0) {
-          setFetchStatus({ type: 'err', msg: `No online phone specs found for "${query}".` });
-        } else {
-          setFetchedPhoneModules(results);
-          applyPhoneProfile(results[0].profile);
+        const res = await fetchOnlinePhones(query, { signal: controller.signal });
+        if (myRequestId !== requestIdRef.current || controller.signal.aborted) return;
+
+        if (res.status === 'exact' && res.exactMatches.length > 0) {
+          const allMatch = res.exactMatches.every((m) => isExactDeviceMatch(query, m.sourceTitle));
+          if (!allMatch) {
+            setFetchStatus({
+              type: 'err',
+              msg: `Rejected mismatched phone result for "${query}". Enter specs manually.`,
+            });
+          } else {
+            setFetchedPhoneModules(res.exactMatches);
+            setBrand(res.exactMatches[0].profile.brand);
+            setModel(res.exactMatches[0].profile.model);
+            applyPhoneProfile(res.exactMatches[0].profile);
+            setFetchStatus({
+              type: 'ok',
+              msg: `Auto-filled from exact match "${res.exactMatches[0].sourceTitle}" (${res.exactMatches.length} lens module${res.exactMatches.length > 1 ? 's' : ''})`,
+            });
+          }
+        } else if (res.status === 'ambiguous' && res.exactMatches.length > 0) {
+          setPhoneCandidates(res.exactMatches);
           setFetchStatus({
-            type: 'ok',
-            msg: `Auto-filled from "${results[0].sourceTitle}" (${results.length} lens module${results.length > 1 ? 's' : ''} found)`,
+            type: 'warn',
+            msg: 'Multiple phone matches found — choose the exact device below.',
+          });
+        } else {
+          setPhoneCandidates(res.suggestions);
+          setFetchStatus({
+            type: 'err',
+            msg: `Exact device not found for "${query}". Enter specs manually below${
+              res.suggestions.length > 0 ? ' or pick a suggestion.' : '.'
+            }`,
           });
         }
       } else {
-        const results = await fetchOnlineCameras(query);
-        if (results.length === 0) {
-          setFetchStatus({ type: 'err', msg: `No online camera specs found for "${query}".` });
+        const res = await fetchOnlineCameras(query, { signal: controller.signal });
+        if (myRequestId !== requestIdRef.current || controller.signal.aborted) return;
+
+        if (res.status === 'exact' && res.exactMatches.length === 1) {
+          applyCameraResult(res.exactMatches[0], query);
+        } else if (res.status === 'ambiguous' && res.exactMatches.length > 0) {
+          setCameraCandidates(res.exactMatches);
+          setFetchStatus({
+            type: 'warn',
+            msg: 'Multiple camera matches found — choose the exact device below.',
+          });
         } else {
-          const best = results[0].profile;
-          if (!brand.trim()) setBrand(best.brand);
-          if (!model.trim()) setModel(best.model);
-          setCategory(best.category);
-          setColorType(best.colorType);
-          setSensorW(String(best.sensorWidthMm));
-          setSensorH(String(best.sensorHeightMm));
-          setResX(String(best.resolutionX));
-          setResY(String(best.resolutionY));
-          setPixelPitch(String(best.pixelPitchUm));
-          setFetchStatus({ type: 'ok', msg: `Auto-filled from "${results[0].sourceTitle}"` });
+          setCameraCandidates(res.suggestions);
+          setFetchStatus({
+            type: 'err',
+            msg: `Exact device not found for "${query}". Enter specs manually below${
+              res.suggestions.length > 0 ? ' or pick a suggestion.' : '.'
+            }`,
+          });
         }
       }
     } catch (err) {
+      if (isAbortError(err) || myRequestId !== requestIdRef.current) return;
       setFetchStatus({
         type: 'err',
         msg: err instanceof Error ? err.message : 'Failed to fetch online specs',
       });
     } finally {
-      setFetching(false);
+      if (myRequestId === requestIdRef.current) {
+        abortRef.current = null;
+        setFetching(false);
+      }
     }
   };
 
@@ -255,9 +387,10 @@ export function CustomGearModal({
               <Tabs
                 value={gearSubType}
                 onValueChange={(v) => {
+                  cancelPendingFetch();
                   setGearSubType(v as 'camera' | 'phone');
                   setFetchStatus(null);
-                  setFetchedPhoneModules([]);
+                  clearCandidates();
                 }}
               >
                 <TabsList className="grid w-full grid-cols-2">
@@ -270,7 +403,7 @@ export function CustomGearModal({
                 <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
                   <span>Brand</span>
                   <Input
-                    placeholder={gearSubType === 'phone' ? 'Apple / Samsung' : 'Canon / Sony / ZWO'}
+                    placeholder={gearSubType === 'phone' ? 'Apple / Samsung / iQOO' : 'Canon / Sony / ZWO'}
                     value={brand}
                     onChange={(e) => setBrand(e.target.value)}
                     required
@@ -279,7 +412,7 @@ export function CustomGearModal({
                 <label className="space-y-1 text-[11px] text-[var(--text-muted)]">
                   <span>Model</span>
                   <Input
-                    placeholder={gearSubType === 'phone' ? 'Galaxy S25 Ultra' : 'EOS R1 / Alpha a7C'}
+                    placeholder={gearSubType === 'phone' ? 'Galaxy S25 Ultra / Z9' : 'EOS R1 / Alpha a7C'}
                     value={model}
                     onChange={(e) => setModel(e.target.value)}
                     required
@@ -311,11 +444,49 @@ export function CustomGearModal({
                   className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] ${
                     fetchStatus.type === 'ok'
                       ? 'bg-emerald-500/15 text-emerald-400'
-                      : 'bg-red-500/15 text-red-400'
+                      : fetchStatus.type === 'warn'
+                        ? 'bg-amber-500/15 text-amber-500'
+                        : 'bg-red-500/15 text-red-400'
                   }`}
                 >
                   <Sparkles className="h-3.5 w-3.5 shrink-0" />
                   <span>{fetchStatus.msg}</span>
+                </div>
+              )}
+
+              {cameraCandidates.length > 0 && (
+                <div className="space-y-1">
+                  {cameraCandidates.map((item) => (
+                    <button
+                      key={item.profile.id}
+                      type="button"
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-input)] px-2.5 py-1.5 text-left text-[11px] hover:border-[var(--accent)] cursor-pointer"
+                      onClick={() => applyCameraResult(item)}
+                    >
+                      <strong>{item.sourceTitle}</strong> — {item.profile.sensorWidthMm}×{item.profile.sensorHeightMm}mm
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {phoneCandidates.length > 0 && (
+                <div className="space-y-1">
+                  {phoneCandidates.map((item) => (
+                    <button
+                      key={item.profile.id}
+                      type="button"
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-input)] px-2.5 py-1.5 text-left text-[11px] hover:border-[var(--accent)] cursor-pointer"
+                      onClick={() => {
+                        setBrand(item.profile.brand);
+                        setModel(item.profile.model);
+                        applyPhoneProfile(item.profile);
+                        setPhoneCandidates([]);
+                        setFetchStatus({ type: 'ok', msg: `Applied "${item.sourceTitle}" (${item.profile.lensRole})` });
+                      }}
+                    >
+                      <strong>{item.sourceTitle}</strong> — {item.profile.lensRole} ({item.profile.equivFocalLengthMm}mm)
+                    </button>
+                  ))}
                 </div>
               )}
 
@@ -534,11 +705,28 @@ export function CustomGearModal({
                   className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] ${
                     fetchStatus.type === 'ok'
                       ? 'bg-emerald-500/15 text-emerald-400'
-                      : 'bg-red-500/15 text-red-400'
+                      : fetchStatus.type === 'warn'
+                        ? 'bg-amber-500/15 text-amber-500'
+                        : 'bg-red-500/15 text-red-400'
                   }`}
                 >
                   <Sparkles className="h-3.5 w-3.5 shrink-0" />
                   <span>{fetchStatus.msg}</span>
+                </div>
+              )}
+
+              {opticCandidates.length > 0 && (
+                <div className="space-y-1">
+                  {opticCandidates.map((item) => (
+                    <button
+                      key={item.profile.id}
+                      type="button"
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-input)] px-2.5 py-1.5 text-left text-[11px] hover:border-[var(--accent)] cursor-pointer"
+                      onClick={() => applyOpticResult(item)}
+                    >
+                      <strong>{item.sourceTitle}</strong> — {item.profile.focalLengthMm}mm f/{item.profile.maxAperture}
+                    </button>
+                  ))}
                 </div>
               )}
 

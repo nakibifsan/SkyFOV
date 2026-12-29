@@ -238,6 +238,7 @@ export default function App() {
     kind: CustomModalKind;
     slot: 1 | 2;
     initialMode?: 'camera' | 'phone';
+    initialQuery?: string;
   } | null>(null);
 
   const handleLayersOpenChange = useCallback((next: boolean) => {
@@ -876,6 +877,17 @@ export default function App() {
             localStorage.setItem(STORAGE_CUSTOM_OPTICS, JSON.stringify(next));
           }
         }}
+        onOpenManualEntry={(prefillQuery) => {
+          const current = searchModal;
+          setSearchModal(null);
+          if (!current || current.kind === 'target') return;
+          setCustomModal({
+            kind: current.kind === 'optic' ? 'optic' : 'camera-or-phone',
+            slot: current.slot,
+            initialMode: current.kind === 'phone' ? 'phone' : 'camera',
+            initialQuery: prefillQuery,
+          });
+        }}
       />
 
       {/* Custom Add Dialog */}
@@ -883,6 +895,7 @@ export default function App() {
         open={Boolean(customModal)}
         kind={customModal?.kind ?? 'camera-or-phone'}
         initialMode={customModal?.initialMode}
+        initialQuery={customModal?.initialQuery}
         onClose={() => setCustomModal(null)}
         onAddCamera={handleAddCustomCamera}
         onAddPhone={handleAddCustomPhone}
