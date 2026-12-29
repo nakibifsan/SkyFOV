@@ -117,7 +117,6 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
     nightRed,
     onToggleNightRed,
     onUpdateFramingCenter,
-    onResetFramingToTarget,
     visibleTargets,
     observationTime,
     observationSpeed,
@@ -538,16 +537,13 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
     onObservationTimeChange(next);
   };
 
-  const handleCenterOnTarget = () => {
-    if (!aladinRef.current) return;
-    onResetFramingToTarget();
-    aladinRef.current.gotoRaDec(target.raDeg, target.decDeg);
+  const handleFrameHere = () => {
+    const liveCenter = aladinRef.current?.getRaDec?.();
+    const ra = Array.isArray(liveCenter) ? liveCenter[0] : viewCenter[0];
+    const dec = Array.isArray(liveCenter) ? liveCenter[1] : viewCenter[1];
+    setViewCenter([ra, dec]);
+    onUpdateFramingCenter(ra, dec);
     skyTrackerRef.current?.captureCurrentView();
-    const idealFov = Math.min(
-      175,
-      Math.max(0.25, Math.max(stats1.mosaicFovWDeg * 1.8, (target.sizeArcminW / 60) * 2.4))
-    );
-    aladinRef.current.setFov(idealFov);
   };
 
   const handleZoom = (factor: number) => {
@@ -1307,9 +1303,9 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
 
         <button
           type="button"
-          onClick={handleCenterOnTarget}
-          title="Recenter on Target"
-          aria-label="Recenter on Target"
+          onClick={handleFrameHere}
+          title="Frame Here"
+          aria-label="Frame Here"
           className="glass-pill flex h-11 w-11 items-center justify-center rounded-full text-[var(--text-main)] transition-colors hover:bg-[var(--bg-input)] cursor-pointer"
         >
           <Crosshair className="h-5 w-5" strokeWidth={1.8} />

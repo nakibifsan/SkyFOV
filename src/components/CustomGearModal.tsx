@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Globe, Loader2, Sparkles } from 'lucide-react';
+import { AlertTriangle, Globe, Loader2, Sparkles } from 'lucide-react';
 import {
   fetchOnlineCameras,
   fetchOnlineOptics,
@@ -74,6 +74,8 @@ export function CustomGearModal({
   const [gearSubType, setGearSubType] = useState<'camera' | 'phone'>(initialMode);
   const [fetching, setFetching] = useState(false);
   const [fetchStatus, setFetchStatus] = useState<{ type: 'ok' | 'err' | 'warn'; msg: string } | null>(null);
+  const [unverifiedFields, setUnverifiedFields] = useState<string[] | null>(null);
+  const [isSpecVerified, setIsSpecVerified] = useState(false);
   const [fetchedPhoneModules, setFetchedPhoneModules] = useState<OnlinePhoneResult[]>([]);
   const [cameraCandidates, setCameraCandidates] = useState<OnlineCameraResult[]>([]);
   const [phoneCandidates, setPhoneCandidates] = useState<OnlinePhoneResult[]>([]);
@@ -124,6 +126,8 @@ export function CustomGearModal({
     if (open) {
       setGearSubType(initialMode);
       setFetchStatus(null);
+      setUnverifiedFields(null);
+      setIsSpecVerified(false);
       clearCandidates();
       if (initialQuery?.trim()) {
         const split = splitBrandAndModelSmart(initialQuery.trim());
@@ -167,6 +171,8 @@ export function CustomGearModal({
     setResY(String(best.resolutionY));
     setPixelPitch(String(best.pixelPitchUm));
     setCameraCandidates([]);
+    setIsSpecVerified(true);
+    setUnverifiedFields(null);
     setFetchStatus({ type: 'ok', msg: `Auto-filled from exact match "${item.sourceTitle}"` });
   };
 
@@ -182,6 +188,8 @@ export function CustomGearModal({
     setActualFocal(String(p.actualFocalLengthMm));
     setEquivFocal(String(p.equivFocalLengthMm));
     setPhoneAperture(String(p.maxAperture));
+    setIsSpecVerified(!p.unverified);
+    setUnverifiedFields(p.unverified ? (p.unverifiedFields ?? []) : null);
   };
 
   const applyOpticResult = (item: OnlineOpticResult, queryToCheck?: string) => {
@@ -199,6 +207,8 @@ export function CustomGearModal({
     setFocalLength(String(best.focalLengthMm));
     setMaxAperture(String(best.maxAperture));
     setOpticCandidates([]);
+    setIsSpecVerified(true);
+    setUnverifiedFields(null);
     setFetchStatus({ type: 'ok', msg: `Auto-filled from exact match "${item.sourceTitle}"` });
   };
 
@@ -830,6 +840,17 @@ export function CustomGearModal({
                 </label>
               </div>
             </>
+          )}
+
+          {!isSpecVerified && (
+            <div className="flex items-start gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                {unverifiedFields && unverifiedFields.length > 0
+                  ? `Unverified data — derived/estimated fields: ${unverifiedFields.join(', ')}. Verify before saving.`
+                  : 'Unverified data — double-check these specs before saving.'}
+              </span>
+            </div>
           )}
 
           <div className="flex justify-end gap-2 pt-2">
