@@ -136,24 +136,14 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const attachmentsRef = useRef<AttachedFile[]>([]);
 
-  // Donation flow state (2-step checkout matching Pegasi)
+  // Donation flow state (2-step checkout)
   const [donationStep, setDonationStep] = useState<DonationStep>('amount');
-  const [mobileDonateView, setMobileDonateView] = useState<'amount' | 'details'>('amount');
-  const [isMobileViewport, setIsMobileViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
-  );
   const [donationFreq, setDonationFreq] = useState<DonationFrequency>('once');
   const [currency, setCurrency] = useState<DonationCurrency>('BDT');
   const [usdToBdtRate, setUsdToBdtRate] = useState<number>(CONTACT_INFO.defaultUsdToBdtRate);
   const [selectedPreset, setSelectedPreset] = useState<number | null>(500);
   const [customAmount, setCustomAmount] = useState('');
   const [donationError, setDonationError] = useState<string | null>(null);
-
-  // Step 2: Optional donor info
-  const [donorName, setDonorName] = useState('');
-  const [donorEmail, setDonorEmail] = useState('');
-  const [donorNote, setDonorNote] = useState('');
-  const [donorError, setDonorError] = useState<string | null>(null);
 
   // Step 2: Payment gateway + inline PayPal SDK
   const [gateway, setGateway] = useState<PaymentGateway>('supportkori');
@@ -200,13 +190,6 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
       }
     };
-  }, []);
-
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 767px)');
-    const onChange = (e: MediaQueryListEvent) => setIsMobileViewport(e.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
   }, []);
 
   // Escape returns to SkyFOV workspace
@@ -266,7 +249,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
                 actions.order.create({
                   purchase_units: [
                     {
-                      description: `Support ${APP_NAME}${donorNote.trim() ? `: ${donorNote.trim().slice(0, 80)}` : ''}`,
+                      description: `Support ${APP_NAME}`,
                       amount: { currency_code: 'USD', value: usdStr },
                     },
                   ],
@@ -279,9 +262,6 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
                     gateway: 'paypal',
                     amountUsd: Number(usdStr),
                     frequency: donationFreq,
-                    donorName: donorName.trim() || 'Anonymous',
-                    donorEmail: donorEmail.trim() || undefined,
-                    note: donorNote.trim() || undefined,
                   });
                 }
               },
@@ -365,7 +345,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
       script?.removeEventListener('load', onLoad);
       script?.removeEventListener('error', onError);
     };
-  }, [donationStep, gateway, activePaypalButtonId, paypalMountId, amountInUsd, donorNote, donationFreq, donorName, donorEmail]);
+  }, [donationStep, gateway, activePaypalButtonId, paypalMountId, amountInUsd, donationFreq]);
 
   const handleCopy = async (key: string, value: string) => {
     try {
@@ -516,17 +496,8 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
 
   const handleProceedToPay = () => {
     setDonationError(null);
-    setDonorError(null);
     if (!activeDonationAmount || activeDonationAmount <= 0) {
       setDonationError('Please select or enter a donation amount.');
-      return;
-    }
-    if (isMobileViewport && mobileDonateView === 'amount') {
-      setMobileDonateView('details');
-      return;
-    }
-    if (donorEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(donorEmail.trim())) {
-      setDonorError('Please enter a valid email address or leave it blank.');
       return;
     }
     setGateway('supportkori');
@@ -554,9 +525,6 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
       amountUsd: Number(cleanUsdValue),
       coffees: supportKoriCoffees,
       frequency: donationFreq,
-      donorName: donorName.trim() || 'Anonymous',
-      donorEmail: donorEmail.trim() || undefined,
-      note: donorNote.trim() || undefined,
     });
     openCenteredPopup(CONTACT_INFO.donationUrl, 'supportkoriPay');
   };
@@ -1084,189 +1052,131 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
                 className="flex min-h-0 flex-1 flex-col justify-between overflow-hidden"
               >
                 <div className="astro-scroll flex-1 space-y-3 overflow-y-auto p-4">
-                  {(!isMobileViewport || mobileDonateView === 'amount') && (
-                    <div className="space-y-3">
-                      <div>
-                        <h2 className="text-[18px] font-semibold tracking-tight text-[var(--text-main)]">
-                          Support {APP_NAME}. Watch it grow.
-                        </h2>
-                        <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-muted)]">
-                          {APP_NAME} is free and open. Every contribution supports new gear
-                          profiles, sky surveys, and mobile app development.
-                        </p>
-                      </div>
+                  <div className="space-y-3">
+                    <div>
+                      <h2 className="text-[18px] font-semibold tracking-tight text-[var(--text-main)]">
+                        Support {APP_NAME}. Watch it grow.
+                      </h2>
+                      <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-muted)]">
+                        {APP_NAME} is free and open. Every contribution supports new gear
+                        profiles, sky surveys, and mobile app development.
+                      </p>
+                    </div>
 
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="inline-flex rounded-full border border-[var(--border)] bg-[var(--bg-input)] p-0.5">
-                          {(['once', 'monthly'] as const).map((freq) => {
-                            const active = donationFreq === freq;
-                            return (
-                              <button
-                                key={freq}
-                                type="button"
-                                onClick={() => setDonationFreq(freq)}
-                                className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors cursor-pointer ${
-                                  active
-                                    ? 'bg-[var(--bg-panel)] text-[var(--text-main)] shadow-sm'
-                                    : 'text-[var(--text-muted)]'
-                                }`}
-                              >
-                                {freq === 'once' ? 'Give once' : 'Give monthly'}
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={handleToggleCurrency}
-                          title={`Switch between BDT (৳) and USD ($) · 1 USD ≈ ৳${usdToBdtRate}`}
-                          className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--text-main)] hover:bg-[var(--bg-input)] cursor-pointer"
-                        >
-                          <ArrowLeftRight className="h-3 w-3" strokeWidth={2} />
-                          <span>{currency === 'BDT' ? '৳ BDT' : '$ USD'}</span>
-                        </button>
-                      </div>
-
-                      <div className="flex items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--bg-input)]/70 px-3.5 py-2.5">
-                        <div className="flex flex-col">
-                          <span className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
-                            Your generous support
-                          </span>
-                          <span className="font-mono-tabular text-[22px] font-bold text-[var(--text-main)]">
-                            {activeDonationAmount > 0
-                              ? formatMoney(activeDonationAmount, currency)
-                              : currency === 'BDT'
-                                ? '৳0'
-                                : '$0'}
-                          </span>
-                        </div>
-                        {activeDonationAmount > 0 && (
-                          <div className="flex flex-col items-end gap-0.5 text-right">
-                            <span className="rounded-full bg-[var(--bg-panel)] px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-[var(--text-main)]">
-                              ≈{' '}
-                              {currency === 'BDT'
-                                ? formatMoney(amountInUsd, 'USD')
-                                : formatMoney(amountInBdt, 'BDT')}
-                            </span>
-                            <span className="text-[10.5px] text-[var(--text-muted)]">
-                              {supportKoriCoffees}× ৳100 on SupportKori
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-2">
-                        {activePresets.map((amount) => {
-                          const isSelected = selectedPreset === amount && customAmount.trim() === '';
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex rounded-full border border-[var(--border)] bg-[var(--bg-input)] p-0.5">
+                        {(['once', 'monthly'] as const).map((freq) => {
+                          const active = donationFreq === freq;
                           return (
                             <button
-                              key={amount}
+                              key={freq}
                               type="button"
-                              onClick={() => {
-                                setSelectedPreset(amount);
-                                setCustomAmount('');
-                                setDonationError(null);
-                                if (isMobileViewport) setMobileDonateView('details');
-                              }}
-                              className={`rounded-xl border py-2.5 font-mono-tabular text-[13px] font-semibold transition-colors cursor-pointer ${
-                                isSelected
-                                  ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm'
-                                  : 'border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-main)] hover:border-[var(--border-strong)]'
+                              onClick={() => setDonationFreq(freq)}
+                              className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[var(--bg-panel)] text-[var(--text-main)] shadow-sm'
+                                  : 'text-[var(--text-muted)]'
                               }`}
                             >
-                              {formatMoney(amount, currency)}
+                              {freq === 'once' ? 'Give once' : 'Give monthly'}
                             </button>
                           );
                         })}
                       </div>
 
-                      <label className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-input)] px-3 py-2">
-                        <span className="font-mono-tabular text-[13px] font-bold text-[var(--text-muted)]">
-                          {currency === 'BDT' ? '৳' : '$'}
-                        </span>
-                        <input
-                          type="number"
-                          min="1"
-                          step="any"
-                          inputMode="decimal"
-                          className="w-full bg-transparent text-[13px] text-[var(--text-main)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                          placeholder={`Enter custom amount in ${currency}`}
-                          value={customAmount}
-                          onChange={(e) => {
-                            setCustomAmount(e.target.value);
-                            if (e.target.value.trim() !== '') setSelectedPreset(null);
-                            if (donationError) setDonationError(null);
-                          }}
-                        />
-                        <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-                          {currency}
-                        </span>
-                      </label>
+                      <button
+                        type="button"
+                        onClick={handleToggleCurrency}
+                        title={`Switch between BDT (৳) and USD ($) · 1 USD ≈ ৳${usdToBdtRate}`}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--text-main)] hover:bg-[var(--bg-input)] cursor-pointer"
+                      >
+                        <ArrowLeftRight className="h-3 w-3" strokeWidth={2} />
+                        <span>{currency === 'BDT' ? '৳ BDT' : '$ USD'}</span>
+                      </button>
                     </div>
-                  )}
 
-                  {(!isMobileViewport || mobileDonateView === 'details') && (
-                    <div className="space-y-2 border-t border-[var(--border)] pt-3">
-                      {isMobileViewport && (
-                        <div className="flex items-center justify-between">
-                          <button
-                            type="button"
-                            onClick={() => setMobileDonateView('amount')}
-                            className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--accent)] cursor-pointer"
-                          >
-                            <ArrowLeft className="h-3.5 w-3.5" />
-                            <span>Change amount</span>
-                          </button>
-                          <span className="font-mono-tabular text-[11px] font-semibold text-[var(--text-muted)]">
-                            {formatMoney(activeDonationAmount, currency)} ·{' '}
-                            {donationFreq === 'monthly' ? 'Monthly' : 'One-time'}
+                    <div className="flex items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--bg-input)]/70 px-3.5 py-2.5">
+                      <div className="flex flex-col">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
+                          Your generous support
+                        </span>
+                        <span className="font-mono-tabular text-[22px] font-bold text-[var(--text-main)]">
+                          {activeDonationAmount > 0
+                            ? formatMoney(activeDonationAmount, currency)
+                            : currency === 'BDT'
+                              ? '৳0'
+                              : '$0'}
+                        </span>
+                      </div>
+                      {activeDonationAmount > 0 && (
+                        <div className="flex flex-col items-end gap-0.5 text-right">
+                          <span className="rounded-full bg-[var(--bg-panel)] px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-[var(--text-main)]">
+                            ≈{' '}
+                            {currency === 'BDT'
+                              ? formatMoney(amountInUsd, 'USD')
+                              : formatMoney(amountInBdt, 'BDT')}
+                          </span>
+                          <span className="text-[10.5px] text-[var(--text-muted)]">
+                            {supportKoriCoffees}× ৳100 on SupportKori
                           </span>
                         </div>
                       )}
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-semibold text-[var(--text-muted)]">
-                          Your details <span className="font-normal opacity-75">(optional)</span>
-                        </span>
-                        <span className="font-mono-tabular text-[var(--text-muted)]">
-                          1 USD ≈ ৳{usdToBdtRate}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          className={inputCls}
-                          placeholder="Name or @handle"
-                          value={donorName}
-                          onChange={(e) => setDonorName(e.target.value)}
-                        />
-                        <input
-                          type="email"
-                          className={inputCls}
-                          placeholder="Email (optional)"
-                          value={donorEmail}
-                          onChange={(e) => {
-                            setDonorEmail(e.target.value);
-                            if (donorError) setDonorError(null);
-                          }}
-                        />
-                      </div>
-                      <textarea
-                        rows={2}
-                        className={`${inputCls} resize-none`}
-                        placeholder={`Short message — Say something nice about ${APP_NAME} (optional)`}
-                        value={donorNote}
-                        onChange={(e) => setDonorNote(e.target.value)}
-                      />
                     </div>
-                  )}
 
-                  {(donationError || donorError) && (
+                    <div className="grid grid-cols-3 gap-2">
+                      {activePresets.map((amount) => {
+                        const isSelected = selectedPreset === amount && customAmount.trim() === '';
+                        return (
+                          <button
+                            key={amount}
+                            type="button"
+                            onClick={() => {
+                              setSelectedPreset(amount);
+                              setCustomAmount('');
+                              setDonationError(null);
+                            }}
+                            className={`rounded-xl border py-2.5 font-mono-tabular text-[13px] font-semibold transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm'
+                                : 'border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-main)] hover:border-[var(--border-strong)]'
+                            }`}
+                          >
+                            {formatMoney(amount, currency)}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <label className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-input)] px-3 py-2">
+                      <span className="font-mono-tabular text-[13px] font-bold text-[var(--text-muted)]">
+                        {currency === 'BDT' ? '৳' : '$'}
+                      </span>
+                      <input
+                        type="number"
+                        min="1"
+                        step="any"
+                        inputMode="decimal"
+                        className="w-full bg-transparent text-[13px] text-[var(--text-main)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                        placeholder={`Enter custom amount in ${currency}`}
+                        value={customAmount}
+                        onChange={(e) => {
+                          setCustomAmount(e.target.value);
+                          if (e.target.value.trim() !== '') setSelectedPreset(null);
+                          if (donationError) setDonationError(null);
+                        }}
+                      />
+                      <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                        {currency}
+                      </span>
+                    </label>
+                  </div>
+
+                  {donationError && (
                     <div
                       role="alert"
                       className="rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-2 text-[12px] font-medium text-[var(--accent)]"
                     >
-                      {donationError || donorError}
+                      {donationError}
                     </div>
                   )}
                 </div>
@@ -1278,17 +1188,11 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
                     className="flex h-11 w-full items-center justify-between rounded-full bg-[#ffdd00] px-5 text-[13.5px] font-bold text-[#111113] shadow-sm hover:brightness-95 cursor-pointer"
                   >
                     <span>
-                      {isMobileViewport && mobileDonateView === 'amount'
-                        ? `Continue with ${
-                            activeDonationAmount > 0
-                              ? formatMoney(activeDonationAmount, currency)
-                              : 'amount'
-                          }`
-                        : `Donate ${
-                            activeDonationAmount > 0
-                              ? formatMoney(activeDonationAmount, currency)
-                              : 'now'
-                          }`}
+                      {`Donate ${
+                        activeDonationAmount > 0
+                          ? formatMoney(activeDonationAmount, currency)
+                          : 'now'
+                      }`}
                     </span>
                     <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#111113] text-[#ffdd00]">
                       <ArrowRight className="h-3.5 w-3.5" strokeWidth={2.3} />
@@ -1322,7 +1226,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
                       className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
                     >
                       <ArrowLeft className="h-3.5 w-3.5" />
-                      <span>Amount &amp; Details</span>
+                      <span>Amount</span>
                     </button>
                     <button
                       type="button"
@@ -1389,16 +1293,6 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
 
                       <div className="divide-y divide-[var(--border)] rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] px-3 text-[12px]">
                         <div className="flex justify-between py-2">
-                          <span className="text-[var(--text-muted)]">Supporter</span>
-                          <span className="font-semibold">{donorName.trim() || 'Anonymous'}</span>
-                        </div>
-                        {donorEmail.trim() && (
-                          <div className="flex justify-between py-2">
-                            <span className="text-[var(--text-muted)]">Email</span>
-                            <span className="font-semibold">{donorEmail.trim()}</span>
-                          </div>
-                        )}
-                        <div className="flex justify-between py-2">
                           <span className="text-[var(--text-muted)]">Methods</span>
                           <span className="font-semibold">bKash · Nagad · Cards</span>
                         </div>
@@ -1422,41 +1316,6 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
                             Select <strong>{supportKoriCoffees}×</strong> coffee (৳100 each) and pay via bKash, Nagad, or Card.
                           </li>
                         </ol>
-                        {(donorName.trim() || donorEmail.trim() || donorNote.trim()) && (
-                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                            <span className="text-[11px] text-[var(--text-muted)]">Copy:</span>
-                            {donorName.trim() && (
-                              <button
-                                type="button"
-                                onClick={() => handleCopy('sk-name', donorName.trim())}
-                                className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg-panel)] px-2.5 py-0.5 text-[11px] cursor-pointer"
-                              >
-                                {copiedKey === 'sk-name' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                                <span>{donorName.trim()}</span>
-                              </button>
-                            )}
-                            {donorEmail.trim() && (
-                              <button
-                                type="button"
-                                onClick={() => handleCopy('sk-email', donorEmail.trim())}
-                                className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg-panel)] px-2.5 py-0.5 text-[11px] cursor-pointer"
-                              >
-                                {copiedKey === 'sk-email' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                                <span>{donorEmail.trim()}</span>
-                              </button>
-                            )}
-                            {donorNote.trim() && (
-                              <button
-                                type="button"
-                                onClick={() => handleCopy('sk-note', donorNote.trim())}
-                                className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg-panel)] px-2.5 py-0.5 text-[11px] cursor-pointer"
-                              >
-                                {copiedKey === 'sk-note' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                                <span>Note</span>
-                              </button>
-                            )}
-                          </div>
-                        )}
                       </div>
                     </div>
                   ) : (

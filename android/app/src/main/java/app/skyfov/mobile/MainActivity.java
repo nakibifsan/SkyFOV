@@ -53,7 +53,14 @@ public class MainActivity extends BridgeActivity {
         if (bestMode != null) {
             WindowManager.LayoutParams params = window.getAttributes();
             params.preferredDisplayModeId = bestMode.getModeId();
+            params.preferredRefreshRate = bestMode.getRefreshRate();
             window.setAttributes(params);
         }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        enableMaxRefreshRate();
     }
 }
