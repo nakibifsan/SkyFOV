@@ -305,7 +305,8 @@ export function GearSearchModal({
       }
     } catch (err) {
       if (isAbortError(err) || myRequestId !== requestIdRef.current) return;
-      setOnlineError(err instanceof Error ? err.message : 'Online lookup failed');
+      const reason = err instanceof Error ? err.message : 'Online lookup failed';
+      setOnlineError(`Fetch failed: ${reason}`);
     } finally {
       if (myRequestId === requestIdRef.current) {
         abortRef.current = null;

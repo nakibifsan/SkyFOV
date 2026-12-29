@@ -123,11 +123,12 @@ const VARIANT_KEYWORDS = new Set([
   'mark',
   'mk',
   'edition',
-  '5g',
-  '4g',
   'mono',
   'osc',
 ]);
+
+// Network/radio suffixes that do not identify a distinct camera/phone variant
+const IGNORED_NETWORK_SUFFIXES = new Set(['5g', '4g', 'lte']);
 
 // Parenthetical Wikipedia disambiguators that do not change device identity
 const DISAMBIGUATOR_RE = /\(\s*(?:smartphone|mobile\s*phone|phone|camera|digital\s*camera|mirrorless\s*camera|dslr|lens|telescope|camera\s*lens|telephoto\s*lens|zoom\s*lens|prime\s*lens|series|lineup|brand|device|handset|20\d{2}|19\d{2})\s*\)/gi;
@@ -249,9 +250,11 @@ export function parseDeviceName(raw: string, explicitBrand?: string): ParsedDevi
     }
   }
 
-  // Collapse "mark ii" -> keep both normalized tokens intact so "mark ii" != "mark iii" != base
-  // Strip any parenthetical info left in catalog model strings like "(1-inch)" ONLY when computing base comparison
-  const modelTokens = tokenize(modelNormalized).map(normalizeModelToken);
+  // Strip non-identifying network suffixes (e.g. "5G", "4G", "LTE") while keeping
+  // model/variant tokens like Z9, Z9x, Z9s, Z9 Turbo, Z9 Lite, Pro, Plus, Ultra, II, III intact.
+  const modelTokens = tokenize(modelNormalized)
+    .map(normalizeModelToken)
+    .filter((t) => !IGNORED_NETWORK_SUFFIXES.has(t));
   const variantTokens = modelTokens.filter((t) => VARIANT_KEYWORDS.has(t) || t.endsWith('+'));
 
   // Treat "iphone" as an implicit Apple brand so "iPhone 16 Pro" resolves cleanly

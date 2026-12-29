@@ -298,9 +298,10 @@ export function CustomGearModal({
       }
     } catch (err) {
       if (isAbortError(err) || myRequestId !== requestIdRef.current) return;
+      const reason = err instanceof Error ? err.message : 'Failed to fetch online specs';
       setFetchStatus({
         type: 'err',
-        msg: err instanceof Error ? err.message : 'Failed to fetch online specs',
+        msg: `Fetch failed: ${reason}`,
       });
     } finally {
       if (myRequestId === requestIdRef.current) {
