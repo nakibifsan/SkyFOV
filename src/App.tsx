@@ -10,6 +10,14 @@ import { PaRulerDial } from './components/PaRulerDial';
 import { TargetSearchBar } from './components/TargetSearchBar';
 import { GearSearchModal, type SearchModalKind } from './components/GearSearchModal';
 import { CustomGearModal, type CustomModalKind } from './components/CustomGearModal';
+import { UpdateDialog } from './components/UpdateDialog';
+import {
+  checkForAppUpdate,
+  dismissUpdateVersion,
+  getInstalledVersion,
+  isAndroidNativeApp,
+  type ReleaseInfo,
+} from './utils/updateChecker';
 import { Button } from './components/ui/button';
 import { PRESET_LOCATIONS } from './constants/surveys';
 import { computeAstroStats, formatAngle, formatDec, formatRa } from './utils/astroMath';
@@ -240,6 +248,46 @@ export default function App() {
     initialMode?: 'camera' | 'phone';
     initialQuery?: string;
   } | null>(null);
+
+  // Android-only GitHub Releases update state (never runs or renders on web)
+  const isAndroidApp = useMemo(() => isAndroidNativeApp(), []);
+  const installedVersion = useMemo(() => getInstalledVersion(), []);
+  const [updateRelease, setUpdateRelease] = useState<ReleaseInfo | null>(null);
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateCheckMessage, setUpdateCheckMessage] = useState<string | null>(null);
+
+  const handleManualUpdateCheck = useCallback(async () => {
+    if (!isAndroidApp || checkingUpdate) return;
+    setCheckingUpdate(true);
+    setUpdateCheckMessage(null);
+    const res = await checkForAppUpdate({ force: true, installedVersion });
+    setCheckingUpdate(false);
+    if (res.status === 'update-available') {
+      setUpdateRelease(res.release);
+      setUpdateDialogOpen(true);
+      setUpdateCheckMessage(`${res.release.tagName} available`);
+    } else if (res.status === 'up-to-date') {
+      setUpdateCheckMessage("You're up to date");
+    } else if (res.status === 'error') {
+      setUpdateCheckMessage("Couldn't check");
+    }
+  }, [isAndroidApp, checkingUpdate, installedVersion]);
+
+  useEffect(() => {
+    if (!isAndroidApp) return;
+    let cancelled = false;
+    checkForAppUpdate({ force: false, installedVersion }).then((res) => {
+      if (cancelled) return;
+      if (res.status === 'update-available') {
+        setUpdateRelease(res.release);
+        setUpdateDialogOpen(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAndroidApp, installedVersion]);
 
   const handleLayersOpenChange = useCallback((next: boolean) => {
     setLayersOpen(next);
@@ -596,6 +644,10 @@ export default function App() {
         hideMapControls={targetSearchOpen}
         hideMobileTimePill={sheetDetent !== 'peek' || targetSearchOpen || layersOpen}
         onViewInfoChange={setViewInfo}
+        showUpdateCheck={isAndroidApp}
+        checkingUpdate={checkingUpdate}
+        updateCheckMessage={updateCheckMessage}
+        onCheckForUpdates={handleManualUpdateCheck}
       />
 
       {/* Top Floating Target Search Bar + Attached Results Panel */}
@@ -904,6 +956,18 @@ export default function App() {
         onAddPhone={handleAddCustomPhone}
         onAddOptic={handleAddCustomOptic}
       />
+
+      {isAndroidApp && (
+        <UpdateDialog
+          open={updateDialogOpen}
+          release={updateRelease}
+          installedVersion={installedVersion}
+          onLater={() => {
+            if (updateRelease) dismissUpdateVersion(updateRelease.tagName);
+            setUpdateDialogOpen(false);
+          }}
+        />
+      )}
     </div>
     </MotionConfig>
   );

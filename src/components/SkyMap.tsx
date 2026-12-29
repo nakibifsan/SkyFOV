@@ -8,9 +8,11 @@ import {
   Clock,
   Compass,
   Crosshair,
+  Download,
   Eye,
   Flame,
   Grid,
+  Loader2,
   Lock,
   Minus,
   Moon,
@@ -71,6 +73,10 @@ interface SkyMapProps {
   hideMapControls?: boolean;
   hideMobileTimePill?: boolean;
   onViewInfoChange?: (info: { raDeg: number; decDeg: number; fovDeg: number }) => void;
+  showUpdateCheck?: boolean;
+  checkingUpdate?: boolean;
+  updateCheckMessage?: string | null;
+  onCheckForUpdates?: () => void;
 }
 
 function formatDateTimeLocalInput(date: Date): string {
@@ -139,6 +145,10 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
     hideMapControls = false,
     hideMobileTimePill = false,
     onViewInfoChange,
+    showUpdateCheck = false,
+    checkingUpdate = false,
+    updateCheckMessage = null,
+    onCheckForUpdates,
   },
   ref
 ) {
@@ -1002,6 +1012,34 @@ export const SkyMap = forwardRef<SkyMapHandle, SkyMapProps>(function SkyMap(
                   )}
                 </div>
               </div>
+
+              {showUpdateCheck && onCheckForUpdates && (
+                <div className="space-y-2 border-t border-[var(--border)] pt-3">
+                  <div className="text-[13px] font-semibold text-[var(--text-muted)]">
+                    App Updates
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onCheckForUpdates}
+                    disabled={checkingUpdate}
+                    className="flex min-h-[48px] w-full items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--bg-input)] px-3.5 text-[14px] font-medium text-[var(--text-main)] transition-colors hover:bg-[var(--border)] disabled:opacity-60 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      {checkingUpdate ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" strokeWidth={1.8} />
+                      ) : (
+                        <Download className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.8} />
+                      )}
+                      <span>{checkingUpdate ? 'Checking…' : 'Check for updates'}</span>
+                    </span>
+                    {updateCheckMessage && (
+                      <span className="text-[12px] font-semibold text-[var(--text-muted)]">
+                        {updateCheckMessage}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
               </motion.section>
             </div>
           )}
