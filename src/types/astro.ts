@@ -42,6 +42,12 @@ export interface PhoneProfile {
   resolutionX: number;
   resolutionY: number;
   pixelPitchUm: number;
+  sensorFormat?: string;
+  sensorModel?: string;
+  megapixels?: number;
+  sourceUrl?: string;
+  unverified?: boolean;
+  unverifiedFields?: string[];
   isCustom?: boolean;
 }
 

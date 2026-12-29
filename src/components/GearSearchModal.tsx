@@ -265,19 +265,10 @@ export function GearSearchModal({
         setOnlineExactPhones(res.exactMatches);
         setOnlineSuggestedPhones(res.suggestions);
 
-        const targetCheck = expectedTitle ?? trimmed;
-        if (
-          res.status === 'exact' &&
-          res.exactMatches.length === 1 &&
-          isExactDeviceMatch(targetCheck, res.exactMatches[0].sourceTitle)
-        ) {
-          const phone = res.exactMatches[0].profile;
-          onImportPhone?.(phone);
-          onSelectPhone(phone);
-          onClose();
-        } else if (res.status === 'not_found') {
+        if (res.status === 'not_found') {
           setOnlineError(`Exact device not found for "${trimmed}".`);
         }
+        // Always show verified online phone specs for explicit user confirmation before saving/applying
       } else if (kind === 'optic') {
         const res = await fetchOnlineOptics(trimmed, {
           signal: controller.signal,
@@ -472,6 +463,12 @@ export function GearSearchModal({
           </div>
         )}
 
+        {kind === 'phone' && onlineStatus === 'exact' && onlineExactPhones.length > 0 && (
+          <div className="rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--text-main)]">
+            Exact match found — review specs below and tap a lens to save &amp; apply:
+          </div>
+        )}
+
         <div className="astro-scroll flex-1 overflow-y-auto space-y-2 pr-0.5 max-h-[50dvh]">
           {kind === 'camera' &&
             localCameraMatch.exact.map((c) => (
@@ -521,6 +518,7 @@ export function GearSearchModal({
                     {p.brand} {p.model}
                   </strong>
                   <Badge variant="secondary">{p.lensRole}</Badge>
+                  {p.unverified && <Badge variant="caution">unverified</Badge>}
                   {p.isCustom && <Badge variant="accent">Custom</Badge>}
                 </div>
                 <div className="mt-1 font-mono-tabular text-[12.5px] text-[var(--text-muted)]">
