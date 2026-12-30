@@ -14,7 +14,6 @@ import { UpdateDialog } from './components/UpdateDialog';
 import { ContactPage } from './components/ContactPage';
 import {
   checkForAppUpdate,
-  dismissUpdateVersion,
   getInstalledVersion,
   isAndroidNativeApp,
   type ReleaseInfo,
@@ -307,7 +306,8 @@ export default function App() {
   useEffect(() => {
     if (!isAndroidApp) return;
     let cancelled = false;
-    checkForAppUpdate({ force: false, installedVersion }).then((res) => {
+    // Always check on app open and show the popup until the user updates
+    checkForAppUpdate({ force: true, installedVersion }).then((res) => {
       if (cancelled) return;
       if (res.status === 'update-available') {
         setUpdateRelease(res.release);
@@ -994,7 +994,6 @@ export default function App() {
           release={updateRelease}
           installedVersion={installedVersion}
           onLater={() => {
-            if (updateRelease) dismissUpdateVersion(updateRelease.tagName);
             setUpdateDialogOpen(false);
           }}
         />

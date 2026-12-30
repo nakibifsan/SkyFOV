@@ -619,8 +619,8 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
         </button>
       </header>
 
-      {/* Mobile section switcher */}
-      <div className="mb-2.5 flex shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg-panel)] p-1 md:hidden">
+      {/* Mobile & Tablet portrait section switcher (single full-width card below lg / 1024px) */}
+      <div className="mb-2.5 flex shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg-panel)] p-1 lg:hidden">
         {([
           { id: 'contact', label: 'Contact' },
           { id: 'feedback', label: 'Bug / Idea' },
@@ -650,13 +650,13 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
         })}
       </div>
 
-      {/* 3-Column Desktop Grid / Single-Column Mobile */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 overflow-hidden md:grid-cols-[minmax(260px,0.92fr)_minmax(340px,1.32fr)_minmax(300px,1.05fr)]">
+      {/* 3-Column Desktop Grid (lg+) / Single-Column Mobile & Tablet portrait */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 overflow-hidden lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.32fr)_minmax(0,1.05fr)] xl:grid-cols-[minmax(260px,0.92fr)_minmax(340px,1.32fr)_minmax(300px,1.05fr)]">
         {/* Column 1: Contact */}
         <section
           className={`${
             mobileSection === 'contact' ? 'flex' : 'hidden'
-          } md:flex h-full min-h-0 flex-col overflow-hidden rounded-[22px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-sm`}
+          } lg:flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-[22px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-sm`}
           aria-label="Contact details"
         >
           <div className="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-4 py-2.5">
@@ -782,7 +782,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
                 <button
                   type="button"
                   onClick={() => setMobileSection('donate')}
-                  className="flex md:hidden w-full items-center justify-between gap-2 rounded-2xl border border-black/15 bg-[#ffdd00] px-3 py-2.5 text-left text-[#111113] shadow-sm cursor-pointer"
+                  className="flex lg:hidden w-full items-center justify-between gap-2 rounded-2xl border border-black/15 bg-[#ffdd00] px-3 py-2.5 text-left text-[#111113] shadow-sm cursor-pointer"
                 >
                   <span className="flex items-center gap-3">
                     <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-black/10">
@@ -818,14 +818,14 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
         <section
           className={`${
             mobileSection === 'feedback' ? 'flex' : 'hidden'
-          } md:flex h-full min-h-0 flex-col overflow-hidden rounded-[22px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-sm`}
+          } lg:flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-[22px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-sm`}
           aria-label="Report a bug or share an idea"
         >
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2">
-            <span className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+            <span className="truncate text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
               Report Bug or Share Idea
             </span>
-            <div className="inline-flex rounded-full border border-[var(--border)] bg-[var(--bg-input)] p-0.5">
+            <div className="inline-flex shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg-input)] p-0.5">
               {([
                 { id: 'bug', label: 'Bug', Icon: Bug },
                 { id: 'idea', label: 'Idea', Icon: Lightbulb },
@@ -1057,7 +1057,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onBack }) => {
         <section
           className={`${
             mobileSection === 'donate' ? 'flex' : 'hidden'
-          } md:flex h-full min-h-0 flex-col overflow-hidden rounded-[22px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-sm`}
+          } lg:flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-[22px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-sm`}
           aria-label={`Donate to support ${APP_NAME}`}
         >
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2.5">

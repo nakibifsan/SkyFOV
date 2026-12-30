@@ -1,7 +1,7 @@
 {
-  "name": "SkyFOV — Astrophotography FOV & Real Sky Map",
+  "name": "SkyFOV",
   "short_name": "SkyFOV",
-  "description": "Standalone astrophotography field-of-view planner and real sky map with live gyroscope point-to-sky targeting.",
+  "description": "Interactive astrophotography Field of View (FOV) calculator and real sky map. Frame deep-sky targets across DSLRs, mirrorless cameras, dedicated astro cameras, smartphones, lenses and telescopes using real astronomical surveys.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
